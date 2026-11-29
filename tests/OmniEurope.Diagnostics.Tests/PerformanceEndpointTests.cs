@@ -28,7 +28,8 @@ public sealed class PerformanceEndpointTests
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Equal("text/html", response.Content.Headers.ContentType?.MediaType);
-        Assert.Equal("no-store", response.Headers.CacheControl?.ToString());
+        Assert.True(response.Headers.CacheControl is { NoStore: true, NoCache: true });
+        Assert.Contains("no-cache", response.Headers.Pragma.Select(pragma => pragma.ToString()));
         Assert.StartsWith("<!DOCTYPE html>", html.TrimStart(), StringComparison.Ordinal);
         Assert.Contains("<code>/orders/{id}</code>", html, StringComparison.Ordinal);
         Assert.DoesNotContain("/orders/7", html, StringComparison.Ordinal);

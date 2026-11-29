@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
 namespace OmniEurope.Diagnostics.Tests;
@@ -182,8 +183,23 @@ public sealed class LogsEndpointTests : IDisposable
         var response = await host.Client.GetAsync(address, Ct);
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        // The antiforgery token of the rules page adds its own no-cache next to it.
         Assert.True(response.Headers.CacheControl?.NoStore);
+        Assert.True(response.Headers.CacheControl?.NoCache);
+        Assert.Contains("no-cache", response.Headers.Pragma.Select(pragma => pragma.ToString()));
+    }
+
+    [Fact]
+    public async Task TheRulesPage_LetsTheAntiforgeryTokenKeepTheCacheHeaders_WithoutAWarning()
+    {
+        WriteJournal();
+        using var capture = new WarningCapture();
+        await using var host = await LogsHost.StartAsync(_folder.Path, before: services => services.AddLogging(logging => logging.AddProvider(capture)));
+
+        var response = await host.Client.GetAsync("/logs/rules", Ct);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        // The antiforgery token rewrites a Cache-Control without no-cache and warns (DefaultAntiforgery, event 8).
+        Assert.Empty(capture.Events);
     }
 
     [Fact]

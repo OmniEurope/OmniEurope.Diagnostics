@@ -4,6 +4,12 @@ Notable changes to this project are documented here, following the Keep a Change
 
 ## [Unreleased]
 
+### Fixed
+
+- The logs pages, their export and download, and the performance page answer with `Cache-Control: no-cache, no-store`
+  and `Pragma: no-cache`: the antiforgery token of the rules page keeps these headers instead of rewriting them and
+  logging a warning on every visit.
+
 ## [1.2.1] - 2026-11-19
 
 Version 1.2.1 of the three packages.

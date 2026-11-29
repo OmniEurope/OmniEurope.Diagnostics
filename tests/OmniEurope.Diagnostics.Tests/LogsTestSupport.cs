@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: EUPL-1.2
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
@@ -7,6 +8,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 
 namespace OmniEurope.Diagnostics.Tests;
 
@@ -147,4 +149,32 @@ internal sealed class LogsHost : IAsyncDisposable
 internal sealed class FixedTime(DateTimeOffset now) : TimeProvider
 {
     public override DateTimeOffset GetUtcNow() => now;
+}
+
+/// <summary>Keeps every log event the host writes at warning level or above, to prove a request logs none.</summary>
+internal sealed class WarningCapture : ILoggerProvider
+{
+    private readonly ConcurrentQueue<string> _events = new();
+
+    public IReadOnlyCollection<string> Events => _events;
+
+    public ILogger CreateLogger(string categoryName) => new Logger(categoryName, _events);
+
+    public void Dispose()
+    {
+    }
+
+    private sealed class Logger(string category, ConcurrentQueue<string> events) : ILogger
+    {
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => logLevel >= LogLevel.Warning;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state,
+            Exception? exception, Func<TState, Exception?, string> formatter)
+        {
+            if (IsEnabled(logLevel))
+                events.Enqueue($"{logLevel} {category}[{eventId.Id}] {formatter(state, exception)}");
+        }
+    }
 }
