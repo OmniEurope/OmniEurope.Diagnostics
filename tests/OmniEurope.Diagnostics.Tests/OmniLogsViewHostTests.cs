@@ -224,7 +224,7 @@ public sealed class OmniLogsViewHostTests : IDisposable
     }
 
     [Fact]
-    public void TheDownload_HandsTheSelectedFileAsItIsOnDisk_WithATypeByExtension()
+    public async Task TheDownload_HandsTheSelectedFileAsItIsOnDisk_WithATypeByExtension()
     {
         using var mixed = new OmniLogsViewHarness(options => options.FilePattern = "*.json;*.log");
         mixed.SeedApp();
@@ -234,18 +234,15 @@ public sealed class OmniLogsViewHostTests : IDisposable
         var view = mixed.Render();
 
         view.Find("#omni-logs-file").Change("app.json");
-        view.Find("form[role=search]").Submit();
+        await SearchAsync(view);
         Eventually(view, () => Assert.True(HasButton(view, DownloadFile)));
-        Settle(view);
-        Press(view, DownloadFile);
+        await PressAsync(view, DownloadFile);
         Eventually(view, () => Assert.Equal("Fichier transmis : app.json.", view.Find("p[role=status]").TextContent));
-        Settle(view);
 
         view.Find("#omni-logs-file").Change("plain.log");
-        view.Find("form[role=search]").Submit();
+        await SearchAsync(view);
         Eventually(view, () => Assert.Equal(["plain line"], Messages(view)));
-        Settle(view);
-        Press(view, DownloadFile);
+        await PressAsync(view, DownloadFile);
 
         Eventually(view, () => Assert.Equal(2, export.Exports.Count));
         Assert.Equal(("app.json", "application/json"), (export.Exports[0].Name, export.Exports[0].ContentType));
@@ -255,26 +252,24 @@ public sealed class OmniLogsViewHostTests : IDisposable
     }
 
     [Fact]
-    public void ADownloadOfAFileThatIsGone_AndAnExporterThatFails_AreShownAsText()
+    public async Task ADownloadOfAFileThatIsGone_AndAnExporterThatFails_AreShownAsText()
     {
         _harness.SeedApp();
         var export = new RecordingExport();
         _harness.Context.Services.AddSingleton<ILogFileExport>(export);
         var view = _harness.Render();
         view.Find("#omni-logs-file").Change("app.json");
-        view.Find("form[role=search]").Submit();
+        await SearchAsync(view);
         Eventually(view, () => Assert.True(HasButton(view, DownloadFile)));
-        Settle(view);
 
         File.Delete(_harness.Folder.File("app.json"));
-        Press(view, DownloadFile);
+        await PressAsync(view, DownloadFile);
 
         Eventually(view, () => Assert.Equal("Le fichier app.json n'existe plus.", Alert(view)));
         Assert.Empty(export.Exports);
-        Settle(view);
 
         export.Failure = new InvalidOperationException("the user cancelled");
-        Press(view, ExportCsv);
+        await PressAsync(view, ExportCsv);
 
         Eventually(view, () => Assert.Equal("L'opération a échoué : the user cancelled", Alert(view)));
     }

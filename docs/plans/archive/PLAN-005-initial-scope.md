@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: EUPL-1.2 -->
-# PLAN-001 : Initial scope
+# PLAN-005 : Initial scope
 
 > Status: **done** (2026-10-06), version 0.1.0 published on NuGet.
 

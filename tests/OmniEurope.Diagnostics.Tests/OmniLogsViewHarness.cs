@@ -103,25 +103,16 @@ internal sealed class OmniLogsViewHarness : IDisposable
     public static void Press(IRenderedComponent<OmniLogsView> view, string text) => Button(view, text).Click();
 
     /// <summary>
-    /// Waits, within a bounded time, until the view stops rendering. An asynchronous handler renders more than once
-    /// and each render gives the buttons new handlers, so a click that follows a handler waits for it to settle.
-    /// This only synchronises the test before its next action: what the view did is asserted separately.
+    /// Clicks the button with <paramref name="text"/> and waits for its handler to end, its last render included:
+    /// an asynchronous handler renders more than once and each render gives the buttons new handlers, so the next
+    /// action starts only once this one is over. What the view did is asserted separately.
     /// </summary>
-    public static void Settle(IRenderedComponent<OmniLogsView> view)
-    {
-        var deadline = DateTime.UtcNow + Patience;
-        string? previous = null;
-        var unchanged = 0;
-        while (unchanged < 3)
-        {
-            var current = view.Markup;
-            unchanged = current == previous ? unchanged + 1 : 0;
-            previous = current;
-            if (DateTime.UtcNow > deadline)
-                throw new TimeoutException("The view kept rendering.");
-            Thread.Sleep(20);
-        }
-    }
+    public static Task PressAsync(IRenderedComponent<OmniLogsView> view, string text) =>
+        Button(view, text).ClickAsync(new MouseEventArgs()).WaitAsync(Patience);
+
+    /// <summary>Submits the search form and waits for the read it starts to end, its last render included.</summary>
+    public static Task SearchAsync(IRenderedComponent<OmniLogsView> view) =>
+        view.Find("form[role=search]").SubmitAsync().WaitAsync(Patience);
 
     public static bool HasButton(IRenderedComponent<OmniLogsView> view, string text) =>
         view.FindAll("button").Any(button => button.TextContent == text);
