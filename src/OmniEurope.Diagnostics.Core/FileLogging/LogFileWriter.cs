@@ -38,6 +38,7 @@ internal sealed class LogFileWriter : IDisposable
     private readonly Task _drain;
     private readonly Func<string, FileStream> _openFile;
     private readonly Action<string> _deleteFile;
+    private readonly Func<string, string, IEnumerable<string>> _listFiles;
     private long _dropped;
     private int _disposed;
     private FileStream? _stream;
@@ -46,14 +47,17 @@ internal sealed class LogFileWriter : IDisposable
     private int _index;
     private DateTimeOffset? _lastRetention;
 
-    // openFile and deleteFile are the tests' seams: they open the file to append to and delete an old file, so a test
-    // can hand over a stream that fails on flush or dispose, or a deletion that fails on any platform.
+    // openFile, deleteFile and listFiles are the tests' seams: they open the file to append to, delete an old file and
+    // list the folder, so a test can hand over a stream that fails on flush or dispose, or a deletion or a listing that
+    // fails on any platform.
     public LogFileWriter(
         string directory, LogFileNames names, FileLoggingOptions options, TimeProvider time, Task drainGate,
-        Func<string, FileStream>? openFile = null, Action<string>? deleteFile = null)
+        Func<string, FileStream>? openFile = null, Action<string>? deleteFile = null,
+        Func<string, string, IEnumerable<string>>? listFiles = null)
     {
         _openFile = openFile ?? OpenAppend;
         _deleteFile = deleteFile ?? File.Delete;
+        _listFiles = listFiles ?? Directory.EnumerateFiles;
         _directory = directory;
         _names = names;
         _maxFileBytes = options.MaxFileBytes;
@@ -224,7 +228,7 @@ internal sealed class LogFileWriter : IDisposable
         var oldest = DateOnly.FromDateTime(now.UtcDateTime).AddDays(-_retentionDays);
         try
         {
-            foreach (var path in Directory.EnumerateFiles(_directory, _names.Prefix + "*.json"))
+            foreach (var path in _listFiles(_directory, _names.Prefix + "*.json"))
             {
                 if (_names.TryGetDay(Path.GetFileName(path), out var day) && day < oldest)
                     TryDelete(path);

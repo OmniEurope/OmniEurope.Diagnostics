@@ -119,6 +119,27 @@ public sealed class FileLoggingFileTests : IDisposable
     }
 
     [Fact]
+    public void AFolderThatCannotBeListed_IsReportedByOneWarningNamingTheFolderOnly()
+    {
+        var old = _folder.Write("app-20261001.json", ["{}"]);
+        IEnumerable<string> List(string directory, string pattern) =>
+            throw new UnauthorizedAccessException($"Access to the path '{directory}' is denied.");
+
+        using (var provider = FileLogs.Provider(_folder.Path, listFiles: List))
+            provider.CreateLogger("Cat").LogInformation("m");
+
+        Assert.True(File.Exists(old));
+        var lines = FileLogs.Lines(_folder.File("app-20261108.json"));
+        var warning = Assert.Single(FileLogs.Entries(_folder.File("app-20261108.json")), entry => entry.Text("SourceContext") == LogFileWriter.SourceContext);
+        var folderName = Path.GetFileName(Path.TrimEndingDirectorySeparator(Path.GetFullPath(_folder.Path)));
+        Assert.Equal("Warning", warning.Text("@l"));
+        Assert.Equal("The log folder could not be listed to delete the old log files: {Error}", warning.Text("@mt"));
+        Assert.Equal($"UnauthorizedAccessException: Access to the path '{folderName}' is denied.", warning.Text("Error"));
+        Assert.DoesNotContain(lines, line => line.Contains(_folder.Path, StringComparison.OrdinalIgnoreCase)
+            || line.Contains(_folder.Path.Replace("\\", "\\\\", StringComparison.Ordinal), StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
     public void AnOldFileHeldOpenByAReader_IsKeptAndReportedOnWindows_AndDeletedElsewhere()
     {
         const string Held = "app-20261002.json";

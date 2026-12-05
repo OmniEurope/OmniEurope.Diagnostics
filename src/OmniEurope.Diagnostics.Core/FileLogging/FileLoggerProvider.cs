@@ -32,14 +32,15 @@ internal sealed class FileLoggerProvider : ILoggerProvider, ISupportExternalScop
     /// <summary>The tests' constructor: the drain starts once <paramref name="drainGate"/> completes.</summary>
     internal FileLoggerProvider(
         FileLoggingOptions options, string contentRoot, TimeProvider time, Task drainGate,
-        Func<string, FileStream>? openFile = null, Action<string>? deleteFile = null)
+        Func<string, FileStream>? openFile = null, Action<string>? deleteFile = null,
+        Func<string, string, IEnumerable<string>>? listFiles = null)
     {
         _time = time;
         _minLevel = options.MinLevel;
         _filter = options.Filter;
         _confidential = options.Confidential;
         var directory = Path.GetFullPath(Path.Combine(contentRoot, options.Directory));
-        _writer = new LogFileWriter(directory, new LogFileNames(options.FilePrefix, options.Instance), options, time, drainGate, openFile, deleteFile);
+        _writer = new LogFileWriter(directory, new LogFileNames(options.FilePrefix, options.Instance), options, time, drainGate, openFile, deleteFile, listFiles);
     }
 
     /// <inheritdoc />

@@ -13,11 +13,12 @@ internal static class FileLogs
     /// <summary>A provider writing to <paramref name="directory"/>, its drain held until <paramref name="gate"/> completes.</summary>
     public static FileLoggerProvider Provider(
         string directory, Action<FileLoggingOptions>? configure = null, TimeProvider? time = null, Task? gate = null,
-        Func<string, FileStream>? openFile = null, Action<string>? deleteFile = null)
+        Func<string, FileStream>? openFile = null, Action<string>? deleteFile = null,
+        Func<string, string, IEnumerable<string>>? listFiles = null)
     {
         var options = new FileLoggingOptions { Directory = directory };
         configure?.Invoke(options);
-        return new FileLoggerProvider(options, directory, time ?? new FixedTime(Noon), gate ?? Task.CompletedTask, openFile, deleteFile);
+        return new FileLoggerProvider(options, directory, time ?? new FixedTime(Noon), gate ?? Task.CompletedTask, openFile, deleteFile, listFiles);
     }
 
     /// <summary>Logs through a fresh provider, disposes it (which flushes) and returns the lines of its only file.</summary>
