@@ -37,6 +37,7 @@ internal sealed class LogFileWriter : IDisposable
     private readonly TimeProvider _time;
     private readonly Task _drain;
     private readonly Func<string, FileStream> _openFile;
+    private readonly Action<string> _deleteFile;
     private long _dropped;
     private int _disposed;
     private FileStream? _stream;
@@ -45,10 +46,14 @@ internal sealed class LogFileWriter : IDisposable
     private int _index;
     private DateTimeOffset? _lastRetention;
 
-    // openFile is the tests' seam: it opens the file to append to, so a test can hand over a stream that fails on flush or dispose.
-    public LogFileWriter(string directory, LogFileNames names, FileLoggingOptions options, TimeProvider time, Task drainGate, Func<string, FileStream>? openFile = null)
+    // openFile and deleteFile are the tests' seams: they open the file to append to and delete an old file, so a test
+    // can hand over a stream that fails on flush or dispose, or a deletion that fails on any platform.
+    public LogFileWriter(
+        string directory, LogFileNames names, FileLoggingOptions options, TimeProvider time, Task drainGate,
+        Func<string, FileStream>? openFile = null, Action<string>? deleteFile = null)
     {
         _openFile = openFile ?? OpenAppend;
+        _deleteFile = deleteFile ?? File.Delete;
         _directory = directory;
         _names = names;
         _maxFileBytes = options.MaxFileBytes;
@@ -225,21 +230,47 @@ internal sealed class LogFileWriter : IDisposable
                     TryDelete(path);
             }
         }
-        catch (Exception)
+        catch (Exception exception)
         {
-            // The folder is missing or unreadable: the next pass, an hour later, tries again.
+            // The folder is missing or unreadable: reported, and the next pass, an hour later, tries again.
+            var error = Describe(exception, _directory, Path.GetFileName(Path.TrimEndingDirectorySeparator(_directory)));
+            ReportRetentionFailure(
+                "The log folder could not be listed to delete the old log files: " + error,
+                [new("Error", error), new("{OriginalFormat}", "The log folder could not be listed to delete the old log files: {Error}")]);
         }
     }
 
-    private static void TryDelete(string path)
+    private void TryDelete(string path)
     {
         try
         {
-            File.Delete(path);
+            _deleteFile(path);
         }
-        catch (Exception)
+        catch (Exception exception)
         {
-            // Opened by a reader or read-only: kept until the next pass.
+            // Opened by a reader or read-only: reported, and kept until the next pass.
+            var name = Path.GetFileName(path);
+            var error = Describe(exception, path, name);
+            ReportRetentionFailure(
+                "The old log file " + name + " could not be deleted: " + error,
+                [new("FileName", name), new("Error", error), new("{OriginalFormat}", "The old log file {FileName} could not be deleted: {Error}")]);
         }
     }
+
+    /// <summary>
+    /// Writes one warning line about a retention failure into the current file, with its rendered
+    /// <paramref name="message"/> and its <paramref name="state"/> (the properties and their template). A warning
+    /// that cannot be written is lost: reporting it would fail the same way.
+    /// </summary>
+    private void ReportRetentionFailure(string message, KeyValuePair<string, object?>[] state)
+    {
+        var now = _time.GetUtcNow();
+        var json = ClefFormatter.Format(new ClefEvent(now, LogLevel.Warning, SourceContext, default, message, null), state, null, null);
+        if (TryWrite(new QueuedLine(now, json)))
+            TryFlush();
+    }
+
+    /// <summary>The exception's type and message, the full <paramref name="path"/> it may quote replaced by <paramref name="shown"/>.</summary>
+    private static string Describe(Exception exception, string path, string shown) =>
+        exception.GetType().Name + ": " + exception.Message.Replace(path, shown, StringComparison.OrdinalIgnoreCase);
 }

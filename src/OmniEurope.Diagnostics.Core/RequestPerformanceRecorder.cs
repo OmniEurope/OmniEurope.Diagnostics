@@ -50,6 +50,7 @@ public sealed class RequestPerformanceRecorder : IHostedService, IDisposable
     // Raised by a recorded sample, taken by WaitForChangeAsync; never disposed: it holds no wait handle,
     // and a listener callback racing the host's shutdown must not hit a disposed semaphore on the request path.
     private readonly SemaphoreSlim _changed = new(0, 1);
+    private readonly Lock _signalGate = new();
     private readonly Lock _gate = new();
     private MeterListener? _listener;
     private bool _disposed;
@@ -299,8 +300,13 @@ public sealed class RequestPerformanceRecorder : IHostedService, IDisposable
     {
         // A binary signal: already raised means the waiter will read this sample with the others.
         if (_changed.CurrentCount > 0) return;
-        try { _changed.Release(); }
-        catch (SemaphoreFullException) { } // two samples raced to raise the same signal
+        // Two samples may race past that check: only one raises the signal. Waiters only lower the count, so
+        // under the lock a count still at zero can always take one release without passing its maximum of one.
+        lock (_signalGate)
+        {
+            if (_changed.CurrentCount == 0)
+                _changed.Release();
+        }
     }
 
     /// <summary>

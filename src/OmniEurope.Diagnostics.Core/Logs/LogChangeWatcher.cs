@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: EUPL-1.2
 using System.IO.Enumeration;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 
 namespace OmniEurope.Diagnostics.Logs;
@@ -13,11 +15,16 @@ internal sealed class LogChangeWatcher : ILogChanges, IDisposable
     private static readonly TimeSpan Throttle = TimeSpan.FromMilliseconds(ILogChanges.ThrottleMilliseconds);
     private static readonly TimeSpan RetryPeriod = TimeSpan.FromMilliseconds(ILogChanges.RetryMilliseconds);
 
+    private static readonly Action<ILogger, Exception?> SubscriberFailed = LoggerMessage.Define(
+        LogLevel.Warning, new EventId(1, "LogChangeSubscriberFailed"),
+        "A subscriber to the log change signal threw; the other subscribers were still told.");
+
     private readonly Lock _gate = new();
     private readonly string _folder;
     private readonly IReadOnlyList<string> _patterns;
     private readonly string _rulesFile;
     private readonly TimeProvider _time;
+    private readonly ILogger _logger;
     private EventHandler? _changed;
     private FileSystemWatcher? _watcher;
     private ITimer? _retry;
@@ -26,7 +33,11 @@ internal sealed class LogChangeWatcher : ILogChanges, IDisposable
     private bool _disposed;
 
     /// <summary>Watches the folder of <paramref name="directory"/> for the files of <paramref name="options"/>.</summary>
-    public LogChangeWatcher(LogDirectory directory, IOptions<LogsOptions> options, TimeProvider time)
+    /// <param name="directory">The log folder.</param>
+    /// <param name="options">The file patterns and the rules file left out.</param>
+    /// <param name="time">The clock of the throttle and retry timers.</param>
+    /// <param name="logger">Where a failing subscriber is reported; nowhere when omitted.</param>
+    public LogChangeWatcher(LogDirectory directory, IOptions<LogsOptions> options, TimeProvider time, ILogger<LogChangeWatcher>? logger = null)
     {
         ArgumentNullException.ThrowIfNull(directory);
         ArgumentNullException.ThrowIfNull(options);
@@ -35,6 +46,7 @@ internal sealed class LogChangeWatcher : ILogChanges, IDisposable
         _patterns = LogDirectory.Patterns(options.Value.FilePattern);
         _rulesFile = options.Value.RulesFile;
         _time = time;
+        _logger = logger ?? NullLogger<LogChangeWatcher>.Instance;
     }
 
     /// <summary>True while a file watcher runs on the folder.</summary>
@@ -170,9 +182,10 @@ internal sealed class LogChangeWatcher : ILogChanges, IDisposable
             {
                 handler(this, EventArgs.Empty);
             }
-            catch (Exception)
+            catch (Exception exception)
             {
                 // A failing subscriber must neither stop the host (this runs on a watcher or timer thread) nor starve the others.
+                SubscriberFailed(_logger, exception);
             }
         }
     }

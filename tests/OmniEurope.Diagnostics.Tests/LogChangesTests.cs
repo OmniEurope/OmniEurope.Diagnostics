@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: EUPL-1.2
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using OmniEurope.Diagnostics.Logs;
 
 namespace OmniEurope.Diagnostics.Tests;
@@ -58,9 +60,34 @@ public sealed class LogChangesTests : IDisposable
     }
 
     [Fact]
-    public void AThrowingHandler_IsIgnored_AndTheOtherHandlersStillRun()
+    public void AThrowingHandler_IsLoggedAsAWarning_AndTheOtherHandlersStillRun()
     {
-        var changes = Changes();
+        var logs = new CapturingLoggerProvider();
+        var builder = WebApplication.CreateBuilder();
+        builder.Services.AddOmniLogs(options => options.Directory = _folder.Path);
+        builder.Services.AddSingleton<TimeProvider>(_clock);
+        builder.Logging.ClearProviders().AddProvider(logs);
+        var provider = builder.Services.BuildServiceProvider();
+        _providers.Add(provider);
+        var changes = (LogChangeWatcher)provider.GetRequiredService<ILogChanges>();
+        var failure = new InvalidOperationException("subscriber failed");
+        changes.Changed += (_, _) => throw failure;
+        changes.Changed += Count;
+
+        var exception = Record.Exception(() => changes.OnFileEvent("app.json"));
+
+        Assert.Null(exception);
+        Assert.Equal(1, _raised);
+        var warning = Assert.Single(logs.Entries, entry => entry.Category == typeof(LogChangeWatcher).FullName);
+        Assert.Equal(LogLevel.Warning, warning.Level);
+        Assert.Same(failure, warning.Exception);
+    }
+
+    [Fact]
+    public void AThrowingHandler_WithoutALogger_IsStillContained()
+    {
+        var options = Options.Create(new LogsOptions { Directory = _folder.Path });
+        using var changes = new LogChangeWatcher(new LogDirectory(options), options, _clock);
         changes.Changed += (_, _) => throw new InvalidOperationException("subscriber failed");
         changes.Changed += Count;
 
@@ -68,6 +95,31 @@ public sealed class LogChangesTests : IDisposable
 
         Assert.Null(exception);
         Assert.Equal(1, _raised);
+    }
+
+    /// <summary>Keeps every entry logged through it, with its category.</summary>
+    private sealed class CapturingLoggerProvider : ILoggerProvider
+    {
+        private readonly System.Collections.Concurrent.ConcurrentQueue<(string Category, LogLevel Level, Exception? Exception)> _entries = new();
+
+        public IReadOnlyCollection<(string Category, LogLevel Level, Exception? Exception)> Entries => _entries;
+
+        public ILogger CreateLogger(string categoryName) => new Capturing(categoryName, _entries);
+
+        public void Dispose()
+        {
+            // Nothing held: the entries stay readable after the host is disposed.
+        }
+
+        private sealed class Capturing(string category, System.Collections.Concurrent.ConcurrentQueue<(string, LogLevel, Exception?)> entries) : ILogger
+        {
+            public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+            public bool IsEnabled(LogLevel logLevel) => true;
+
+            public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
+                entries.Enqueue((category, logLevel, exception));
+        }
     }
 
     [Theory]

@@ -89,6 +89,66 @@ public sealed class FileLoggingFileTests : IDisposable
     }
 
     [Fact]
+    public void AnOldFileThatCannotBeDeleted_IsReportedByOneWarningNamingIt_AndTheOthersAreStillDeleted()
+    {
+        const string Refused = "app-20261002.json";
+        string[] deleted = ["app-20261001.json", "app-20261003.json"];
+        foreach (var name in deleted.Append(Refused))
+            _folder.Write(name, ["{}"]);
+        void Delete(string path)
+        {
+            if (Path.GetFileName(path) == Refused)
+                throw new UnauthorizedAccessException($"Access to the path '{path}' is denied.");
+            File.Delete(path);
+        }
+
+        using (var provider = FileLogs.Provider(_folder.Path, deleteFile: Delete))
+            provider.CreateLogger("Cat").LogInformation("m");
+
+        Assert.Equal([Refused, "app-20261108.json"], Directory.EnumerateFiles(_folder.Path).Select(Path.GetFileName).Order(StringComparer.Ordinal));
+        var lines = FileLogs.Lines(_folder.File("app-20261108.json"));
+        var entries = FileLogs.Entries(_folder.File("app-20261108.json"));
+        Assert.Equal("m", entries[0].Text("@m"));
+        var warning = Assert.Single(entries, entry => entry.Text("SourceContext") == LogFileWriter.SourceContext);
+        Assert.Equal(("Warning", Refused), (warning.Text("@l"), warning.Text("FileName")));
+        Assert.Equal("The old log file {FileName} could not be deleted: {Error}", warning.Text("@mt"));
+        Assert.Equal($"UnauthorizedAccessException: Access to the path '{Refused}' is denied.", warning.Text("Error"));
+        Assert.Equal($"The old log file {Refused} could not be deleted: UnauthorizedAccessException: Access to the path '{Refused}' is denied.", warning.Text("@m"));
+        Assert.DoesNotContain(lines, line => line.Contains(_folder.Path, StringComparison.OrdinalIgnoreCase)
+            || line.Contains(_folder.Path.Replace("\\", "\\\\", StringComparison.Ordinal), StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public void AnOldFileHeldOpenByAReader_IsKeptAndReportedOnWindows_AndDeletedElsewhere()
+    {
+        const string Held = "app-20261002.json";
+        var held = _folder.Write(Held, ["{}"]);
+        var other = _folder.Write("app-20261001.json", ["{}"]);
+
+        // A reader that forbids deletion: Windows refuses to delete the file, POSIX unlinks it anyway.
+        using (new FileStream(held, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+        {
+            using var provider = FileLogs.Provider(_folder.Path);
+            provider.CreateLogger("Cat").LogInformation("m");
+        }
+
+        Assert.False(File.Exists(other));
+        var warnings = FileLogs.Entries(_folder.File("app-20261108.json")).Where(entry => entry.Text("SourceContext") == LogFileWriter.SourceContext).ToArray();
+        if (OperatingSystem.IsWindows())
+        {
+            Assert.True(File.Exists(held));
+            var warning = Assert.Single(warnings);
+            Assert.Equal(("Warning", Held), (warning.Text("@l"), warning.Text("FileName")));
+            Assert.StartsWith("IOException: ", warning.Text("Error"), StringComparison.Ordinal);
+        }
+        else
+        {
+            Assert.False(File.Exists(held));
+            Assert.Empty(warnings);
+        }
+    }
+
+    [Fact]
     public void ZeroRetentionDays_NeverDeletes()
     {
         _folder.Write("app-20000101.json", ["{}"]);

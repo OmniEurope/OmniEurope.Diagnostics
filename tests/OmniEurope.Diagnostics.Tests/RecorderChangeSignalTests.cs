@@ -54,15 +54,16 @@ public sealed class RecorderChangeSignalTests
         var wakes = 0;
         var waiter = Task.Run(async () =>
         {
-            try
+            while (true)
             {
-                while (true)
-                {
-                    await test.Recorder.WaitForChangeAsync(stop.Token);
-                    Interlocked.Increment(ref wakes);
-                }
+                var wait = test.Recorder.WaitForChangeAsync(stop.Token);
+                await wait.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+                // The stop ends the loop; any other fault is rethrown by the second await.
+                if (stop.IsCancellationRequested)
+                    break;
+                await wait;
+                Interlocked.Increment(ref wakes);
             }
-            catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
         }, TestContext.Current.CancellationToken);
 
         // Many requests raising the signal at once, while the waiter keeps taking it: a request that races

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: EUPL-1.2
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using OmniEurope.Diagnostics;
 using OmniEurope.Diagnostics.Logs;
@@ -59,7 +60,8 @@ public static class LogJournalServiceCollectionExtensions
         services.TryAddSingleton<ILogChanges>(provider => new LogChangeWatcher(
             provider.GetRequiredService<LogDirectory>(),
             provider.GetRequiredService<IOptions<LogsOptions>>(),
-            provider.GetService<TimeProvider>() ?? TimeProvider.System));
+            provider.GetService<TimeProvider>() ?? TimeProvider.System,
+            provider.GetService<ILogger<LogChangeWatcher>>()));
         return services;
     }
 }
