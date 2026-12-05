@@ -305,7 +305,7 @@ then `AddOmniFileLogging(o => ...)`, which has the last word:
 | `FilePrefix` | `app` | The start of every file name: letters, digits, `-`, `_`, `.`, 64 at most. |
 | `Instance` | none | Added to the file name, cleaned to a host-name-like token. |
 | `MinLevel` | `Information` | The lowest level written. |
-| `RetentionDays` | `30` | Files of this prefix (every instance, and any prefix that continues it after a `-`) older than that are deleted, at most once an hour; `0` never deletes. |
+| `RetentionDays` | `30` | Files of this prefix (every instance, and any prefix that continues it after a `-`) older than that are deleted, at most once an hour; `0` never deletes. A file that cannot be deleted (held open, read-only) is kept and reported by a warning line in the current log file. |
 | `MaxFileBytes` | `104857600` (100 MiB) | Size above which the day continues in the next numbered file, 4 KiB to 1 GiB. |
 | `QueueCapacity` | `8192` | Entries waiting to be written, 16 to 1048576. |
 | `Confidential` | `false` | `true` writes the message template but neither the rendered message nor the values of the properties and scopes, and for an exception its type, HResult and throwing method but neither its message nor its stack trace; the log view then shows the template. The template is written as logged: a message interpolated with `$"..."` carries its values in the template, so log with message templates (`{Path}` holes, analyzer CA2254) when this mode matters. |

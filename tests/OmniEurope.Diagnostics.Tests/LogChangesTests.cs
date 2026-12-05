@@ -75,9 +75,13 @@ public sealed class LogChangesTests : IDisposable
         changes.Changed += Count;
 
         var exception = Record.Exception(() => changes.OnFileEvent("app.json"));
+        // The warning lands in the watched folder and raises the signal again: the same subscriber failing
+        // once more is not logged a second time, so a broken subscriber cannot feed the log forever.
+        _clock.Advance(Throttle * 3);
+        changes.OnFileEvent("app.json");
 
         Assert.Null(exception);
-        Assert.Equal(1, _raised);
+        Assert.Equal(2, _raised);
         var warning = Assert.Single(logs.Entries, entry => entry.Category == typeof(LogChangeWatcher).FullName);
         Assert.Equal(LogLevel.Warning, warning.Level);
         Assert.Same(failure, warning.Exception);

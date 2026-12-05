@@ -17,7 +17,7 @@ internal sealed class LogChangeWatcher : ILogChanges, IDisposable
 
     private static readonly Action<ILogger, Exception?> SubscriberFailed = LoggerMessage.Define(
         LogLevel.Warning, new EventId(1, "LogChangeSubscriberFailed"),
-        "A subscriber to the log change signal threw; the other subscribers were still told.");
+        "A subscriber to the log change signal threw; the other subscribers were still told, and its later failures are not logged again.");
 
     private readonly Lock _gate = new();
     private readonly string _folder;
@@ -26,6 +26,8 @@ internal sealed class LogChangeWatcher : ILogChanges, IDisposable
     private readonly TimeProvider _time;
     private readonly ILogger _logger;
     private EventHandler? _changed;
+    // Subscribers whose failure was logged: once each, since the warning lands in the watched folder and would raise the signal again.
+    private readonly HashSet<EventHandler> _reported = [];
     private FileSystemWatcher? _watcher;
     private ITimer? _retry;
     private ITimer? _pending;
@@ -79,6 +81,8 @@ internal sealed class LogChangeWatcher : ILogChanges, IDisposable
             lock (_gate)
             {
                 _changed -= value;
+                if (value is not null)
+                    _reported.Remove(value);
                 if (_changed is null)
                     StopLocked();
             }
@@ -185,7 +189,11 @@ internal sealed class LogChangeWatcher : ILogChanges, IDisposable
             catch (Exception exception)
             {
                 // A failing subscriber must neither stop the host (this runs on a watcher or timer thread) nor starve the others.
-                SubscriberFailed(_logger, exception);
+                bool first;
+                lock (_gate)
+                    first = _reported.Add(handler);
+                if (first)
+                    SubscriberFailed(_logger, exception);
             }
         }
     }
