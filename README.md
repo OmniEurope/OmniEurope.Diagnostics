@@ -333,7 +333,7 @@ entries it refuses before they are formatted, without counting them as lost; a f
   pages and by the journal alike.
 - **`ILogChanges`**: a `Changed` event raised, at most every two seconds and once more at the end of a busy period,
   when a log file of the folder is created, written, renamed or deleted. The folder is watched only while someone
-  listens; a missing folder is looked for again every ten seconds. An exception thrown by a handler is caught and ignored; the other handlers still run.
+  listens; a missing folder is looked for again every ten seconds. An exception thrown by a handler does not stop the other handlers; its first failure is logged once as a warning through `ILogger<LogChangeWatcher>`.
 
 ## Dependencies
 

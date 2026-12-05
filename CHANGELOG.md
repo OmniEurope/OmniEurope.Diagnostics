@@ -6,6 +6,10 @@ Notable changes to this project are documented here, following the Keep a Change
 
 ### Fixed
 
+- Change signal: a handler of `ILogChanges.Changed` that throws is logged once as a warning (`ILogger<LogChangeWatcher>`)
+  instead of being ignored silently; the other handlers still run.
+- File logger: a file that retention cannot delete (held open, read-only) or a folder it cannot list is reported by a
+  warning line in the current log file instead of being skipped silently.
 - The logs pages, their export and download, and the performance page answer with `Cache-Control: no-cache, no-store`
   and `Pragma: no-cache`: the antiforgery token of the rules page keeps these headers instead of rewriting them and
   logging a warning on every visit.
