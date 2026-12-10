@@ -14,6 +14,11 @@ Notable changes to this project are documented here, following the Keep a Change
   and `Pragma: no-cache`: the antiforgery token of the rules page keeps these headers instead of rewriting them and
   logging a warning on every visit.
 
+### Security
+
+- The ASP.NET Core and `Microsoft.Extensions` dependencies move to 10.0.16 (net10.0) and 11.0.1 (net11.0), which brings
+  `Microsoft.Extensions.Validation` past the high severity advisory GHSA-rqwp-67g9-2w53.
+
 ## [1.2.1] - 2026-11-19
 
 Version 1.2.1 of the three packages.
