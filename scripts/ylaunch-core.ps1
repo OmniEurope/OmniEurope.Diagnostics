@@ -1,4 +1,4 @@
-# ylaunch-core 1.0.8
+# ylaunch-core 1.0.17
 #
 # Shared launcher core of the _Generic kit. DO NOT EDIT A COPY: this file is maintained in the kit
 # (deploy/scripts/ylaunch-core.ps1), copied verbatim into scripts/ of every repository, and its
@@ -23,9 +23,40 @@
 # on return). A reused node may belong to another session, possibly sandboxed without write access to this
 # checkout, and every build of the run then failed with "Access to the path ... is denied".
 
+# 1.0.9: the STD-SDKPIN Roslyn pin table knows the 11.0.1xx floor (Roslyn 5.12.0), so a .NET 11 project at its
+# floor no longer reports its held compiler packages as outdated.
+
+# 1.0.10: a compiler package held below the floor's pin is held too (STD-SDKPIN allows an older Roslyn, and
+# EF Core Design 11.0.x requires exactly 5.9.0), instead of being counted as outdated.
+
+# 1.0.11: the held-Roslyn guard line says "at or below" the pin, since the held version may be older.
+
+# 1.0.12: one TRX per target framework; the counters sum every target of a multi-target test project.
+
+# 1.0.13: the dev database always goes through `docker compose up -d`: Compose recreates the container only
+# when its configuration changed (mem_limit, image, ports), keeps it untouched otherwise, and the data stays
+# in the volume. A running container no longer hides a Compose change.
+
+# 1.0.14: the seed-account report never prints a password, from any source (literal, environment, user secrets,
+# appsettings): it shows each login and role, the configuration key and where it is set, and the password-less
+# Development sign-in URL (STD-DEVSIGNIN) when $LaunchConfig.DevSignIn names the web component serving it.
+
+# 1.0.15: a SeedAccounts entry may be DevSignInOnly = $true (no password source, opened only by the Development
+# sign-in, requires $LaunchConfig.DevSignIn) or DevSignIn = $false (no sign-in URL for an account /dev/sign-in
+# does not open); the sign-in URL falls back to .ylaunch.local, then the default, when the run's ports lack its key.
+
+# 1.0.16: -w (and the port-collision renewal) never picks a port that listens now nor one reserved by the .ylaunch.local
+# of another checkout: the other worktrees of the repository (git worktree list) and the sibling projects and their
+# worktrees under the dev root. A port set already written in this checkout's .ylaunch.local is kept while it stays
+# valid, so a re-run is stable; it is renewed when another checkout reserves it or a foreign process listens on it.
+
+# 1.0.17: an unreadable .ylaunch.local of ANOTHER checkout (locked, denied) is skipped with a warning naming it instead of
+# crashing -w; this checkout's own file stays strict. The dev-root scan also covers .claude\worktrees two levels deep
+# (C:\Dev\OmniEurope\X\.claude\worktrees\<name>). Without git the worktree list is empty and nothing is scanned.
+
 Set-StrictMode -Off
 
-$script:YLaunchCoreVersion = '1.0.8'
+$script:YLaunchCoreVersion = '1.0.17'
 $script:YLaunchExitCode = 0
 # Components started by this run, so an unexpected error still stops them instead of orphaning them.
 $script:YActiveJobs = $null
@@ -68,18 +99,39 @@ function Test-YInteractive {
 # ============================================================
 
 # $LaunchConfig.SeedAccounts lists the accounts the application seeds in development, so a start
-# prints how to log in. Each entry has a Login and exactly one password source:
+# prints how to sign in, never a password (1.0.14). Each entry has a Login and exactly one password source:
 #   Password    = the literal development value the seeder uses (mirror of the seeder's code);
 #   PasswordKey = a configuration key read like ASP.NET Development does, highest precedence first:
 #                 environment variable (':' -> '__'), user secrets of Project, then Project's
 #                 appsettings.Development.json and appsettings.json.
-# Optional: Role, Note. A key found nowhere prints "not found": a password is never invented.
+# Optional: Role, Note. The report shows the key and where it is set ("not set" when nowhere), never
+# the value. $LaunchConfig.DevSignIn = '<web component key>' declares the component serving the
+# password-less Development sign-in (STD-DEVSIGNIN): each account then gets its
+# http://localhost:<port>/dev/sign-in?user=<login> URL (1.0.15: per entry):
+#   DevSignInOnly = $true  an account with no usable password, opened only by the Development sign-in
+#                          (no Password nor PasswordKey; requires $LaunchConfig.DevSignIn);
+#   DevSignIn = $false     an account the Development sign-in does not open: no URL, its password
+#                          source is shown as usual.
 function Test-YSeedAccounts([hashtable]$Config) {
     foreach ($a in @($Config.SeedAccounts | Where-Object { $_ })) {
-        if ($a -isnot [hashtable] -or [string]::IsNullOrWhiteSpace([string]$a.Login)) { throw "Every SeedAccounts entry needs a Login: @{ Login = 'admin'; Password = '...' }." }
+        if ($a -isnot [hashtable] -or [string]::IsNullOrWhiteSpace([string]$a.Login)) { throw "Every SeedAccounts entry needs a Login: @{ Login = 'admin'; PasswordKey = '...'; Project = '...' }." }
+        foreach ($flag in 'DevSignInOnly', 'DevSignIn') {
+            if ($a.ContainsKey($flag) -and $a[$flag] -isnot [bool]) { throw "Seed account '$($a.Login)': $flag must be `$true or `$false." }
+        }
         $sources = @(@('Password', 'PasswordKey') | Where-Object { $a.ContainsKey($_) }).Count
-        if ($sources -ne 1) { throw "Seed account '$($a.Login)' needs exactly one of Password or PasswordKey." }
+        if ($a.DevSignInOnly) {
+            if ($sources -ne 0) { throw "Seed account '$($a.Login)': DevSignInOnly declares an account with no password, so it takes neither Password nor PasswordKey." }
+            if ($a.ContainsKey('DevSignIn') -and -not $a.DevSignIn) { throw "Seed account '$($a.Login)': DevSignInOnly and DevSignIn = `$false contradict each other." }
+            if (-not $Config.ContainsKey('DevSignIn')) { throw "Seed account '$($a.Login)': DevSignInOnly needs `$LaunchConfig.DevSignIn, the web component serving /dev/sign-in." }
+            continue
+        }
+        if ($sources -ne 1) { throw "Seed account '$($a.Login)' needs exactly one of Password or PasswordKey (or DevSignInOnly = `$true for an account opened only by the Development sign-in)." }
         if ($a.ContainsKey('PasswordKey') -and [string]::IsNullOrWhiteSpace([string]$a.Project)) { throw "Seed account '$($a.Login)': PasswordKey needs the Project that reads it." }
+    }
+    if ($Config.ContainsKey('DevSignIn')) {
+        $key = [string]$Config.DevSignIn
+        $components = if ($Config.ContainsKey('Web')) { @($Config.Web.Components | Where-Object { $_ }) } else { @() }
+        if (-not @($components | Where-Object { $_.Key -eq $key })) { throw "DevSignIn = '$key' must name a web component of `$LaunchConfig.Web.Components (the one serving /dev/sign-in)." }
     }
 }
 
@@ -96,45 +148,80 @@ function Get-YJsonKey([string]$File, [string]$Key) {
     return $null
 }
 
-function Resolve-YSeedPassword([hashtable]$Account, [string]$Root, [hashtable]$SecretsCache) {
-    if ($Account.ContainsKey('Password')) { return @{ Value = [string]$Account.Password; Source = 'launcher config' } }
+# Where a PasswordKey is set, in ASP.NET Development precedence order, or $null when nowhere. Only the
+# name of the source leaves this function: the value is never returned, stored or printed.
+function Find-YSeedPasswordSource([hashtable]$Account, [string]$Root, [hashtable]$SecretsCache) {
     $key = [string]$Account.PasswordKey
-    $fromEnv = [Environment]::GetEnvironmentVariable($key.Replace(':', '__'))
-    if ($fromEnv) { return @{ Value = $fromEnv; Source = "env $($key.Replace(':', '__'))" } }
+    $envName = $key.Replace(':', '__')
+    if ([Environment]::GetEnvironmentVariable($envName)) { return "env $envName" }
     $project = Resolve-YPath $Root $Account.Project
     if (-not $SecretsCache.ContainsKey($project)) {
-        $pairs = @{}
+        $names = @()
         if (Test-Path -LiteralPath $project) {
             foreach ($line in @(& dotnet user-secrets list --project $project 2>$null)) {
-                if ("$line" -match '^\s*(.+?)\s+=\s+(.*)$') { $pairs[$Matches[1]] = $Matches[2] }
+                if ("$line" -match '^\s*(.+?)\s+=\s+') { $names += $Matches[1] }
             }
         }
-        $SecretsCache[$project] = $pairs
+        $SecretsCache[$project] = $names
     }
-    $secret = @($SecretsCache[$project].Keys | Where-Object { $_ -ieq $key }) | Select-Object -First 1
-    if ($secret) { return @{ Value = [string]$SecretsCache[$project][$secret]; Source = 'user secrets' } }
+    if (@($SecretsCache[$project] | Where-Object { $_ -ieq $key }).Count -gt 0) { return 'user secrets' }
     $folder = Split-Path -Parent $project
     foreach ($name in 'appsettings.Development.json', 'appsettings.json') {
-        $value = Get-YJsonKey (Join-Path $folder $name) $key
-        if ($value) { return @{ Value = $value; Source = $name } }
+        if (Get-YJsonKey (Join-Path $folder $name) $key) { return $name }
     }
     return $null
 }
 
-function Show-YSeedAccounts([hashtable]$Config, [string]$Root) {
+# Base URL of the DevSignIn component: the port the launcher resolved for this run when given, else
+# .ylaunch.local, else the committed default. A runtime without this component's port key (1.0.15) falls
+# back like a missing runtime, instead of yielding "http://localhost:" with no port.
+function Get-YDevSignInBase([hashtable]$Config, [string]$Root, [hashtable]$Runtime) {
+    if (-not $Config.ContainsKey('DevSignIn') -or -not $Config.ContainsKey('Web')) { return $null }
+    $component = @($Config.Web.Components | Where-Object { $_ -and $_.Key -eq [string]$Config.DevSignIn }) | Select-Object -First 1
+    if (-not $component) { return $null }
+    $portKey = [string](@($component.Urls)[0]).Key
+    if (-not $portKey) { return $null }
+    if (-not $Runtime -or $Runtime.Ports -isnot [System.Collections.IDictionary] -or -not $Runtime.Ports.Contains($portKey)) {
+        $local = Read-YLocalSettings (Join-Path $Root '.ylaunch.local')
+        $ports = [ordered]@{}
+        $defaults = Get-YPortKeys $Config
+        foreach ($k in $defaults.Keys) { $ports[$k] = if ($local.Contains($k)) { [int]$local[$k] } else { $defaults[$k] } }
+        $Runtime = @{ Ports = $ports }
+    }
+    return Get-YComponentUrl $component $Runtime
+}
+
+function Show-YSeedAccounts([hashtable]$Config, [string]$Root, [hashtable]$Runtime = $null) {
     $accounts = @($Config.SeedAccounts | Where-Object { $_ })
     if ($accounts.Count -eq 0) { return }
     $cache = @{}
+    $signIn = Get-YDevSignInBase $Config $Root $Runtime
     Write-Host ""
-    Write-Host "Seed accounts (development):" -ForegroundColor Cyan
+    if ($signIn) {
+        Write-Host "Seed accounts (development): password-less sign-in from this machine's browser" -ForegroundColor Cyan
+    } else {
+        Write-Host "Seed accounts (development):" -ForegroundColor Cyan
+    }
     foreach ($a in $accounts) {
-        $resolved = Resolve-YSeedPassword $a $Root $cache
         $role = if ($a.Role) { "  [$($a.Role)]" } else { '' }
-        if ($resolved) {
-            Write-Host ("  {0}  /  {1}{2}" -f $a.Login, $resolved.Value, $role) -ForegroundColor White -NoNewline
-            Write-Host "  ($($resolved.Source))" -ForegroundColor DarkGray
+        Write-Host ("  {0}{1}" -f $a.Login, $role) -ForegroundColor White
+        if ($signIn -and -not ($a.ContainsKey('DevSignIn') -and -not $a.DevSignIn)) {
+            $user = [Uri]::EscapeDataString([string]$a.Login).Replace('%40', '@')
+            Write-Host "      $signIn/dev/sign-in?user=$user" -ForegroundColor Gray
+        }
+        if ($a.DevSignInOnly) {
+            Write-Host "      password: no password (Development sign-in only)" -ForegroundColor DarkGray
+        } elseif ($a.ContainsKey('Password')) {
+            Write-Host "      password: literal Password of this SeedAccounts entry (ylaunch.ps1), never printed" -ForegroundColor DarkGray
         } else {
-            Write-Host ("  {0}  /  password not found (key {1}: env, user secrets, appsettings){2}" -f $a.Login, $a.PasswordKey, $role) -ForegroundColor Yellow
+            $key = [string]$a.PasswordKey
+            $source = Find-YSeedPasswordSource $a $Root $cache
+            $sources = "env $($key.Replace(':', '__')), user secrets, appsettings"
+            if ($source) {
+                Write-Host "      password: configuration key $key, set in $source ($sources), never printed" -ForegroundColor DarkGray
+            } else {
+                Write-Host "      password: configuration key $key not set ($sources)" -ForegroundColor Yellow
+            }
         }
         if ($a.Note) { Write-Host "      $($a.Note)" -ForegroundColor DarkGray }
     }
@@ -191,7 +278,7 @@ function Show-YHelp([hashtable]$Config, [switch]$Long) {
     if ($e2eException) { Write-Host "  (declared exception: no E2E suite, $e2eException)" -ForegroundColor DarkYellow }
     Write-Host "  -c,   -Coverage         Unit suites with coverage + HTML report, then exit"
     Write-Host "  -hr,  -HotReload        Start under dotnet watch"
-    if ($hasWeb)  { Write-Host "  -w,   -Worktree         Give this checkout fresh ports (.ylaunch.local), then launch" }
+    if ($hasWeb)  { Write-Host "  -w,   -Worktree         Give this checkout its own ports (.ylaunch.local; never one in use or reserved by another checkout), then launch" }
     if ($hasMaui) { Write-Host "  -cdp, -DebugPort <n>    Expose the WebView2 on a CDP port (http://127.0.0.1:<n>/json/list)" }
     foreach ($line in @($Config.ExtraHelp)) { if ($line) { Write-Host "  $line" } }
     Write-Host "  -h,   -Help             Show this help"
@@ -279,24 +366,115 @@ function Get-YPortKeys([hashtable]$Config) {
     return $keys
 }
 
-# -w: a fresh, non-default port set, skipping bound ports and the ports the file already used, so a
-# re-run genuinely renews them. LABEL is kept, WORKTREE is always the checkout folder name.
+# Every worktree of this repository (from `git worktree list --porcelain`, main checkout first). Empty
+# when git is absent or $Root is not a repository. There is then no dev-root scan either (the dev root is derived
+# from the main checkout that git reports), so no other checkout's reservation is read: -w only skips ports that listen.
+function Get-YGitWorktreeRoots([string]$Root) {
+    if (-not (Get-Command git -ErrorAction SilentlyContinue)) { return @() }
+    $lines = @(& git -C $Root worktree list --porcelain 2>$null)
+    if ($LASTEXITCODE -ne 0) { return @() }
+    $roots = @($lines | Where-Object { $_ -like 'worktree *' } | ForEach-Object { [IO.Path]::GetFullPath($_.Substring(9).Trim()) })
+    return $roots
+}
+
+# Ports reserved by the .ylaunch.local files of OTHER checkouts: every worktree of this repository
+# (git is the source) and, under the dev root (parent of the main checkout), the sibling projects and
+# their worktrees (.worktrees\*, .claude\worktrees\*), one and two folder levels deep (C:\Dev\X and
+# C:\Dev\OmniEurope\X). A port key is any key containing PORT with a numeric value. Returns a
+# hashtable port -> "path of the file that reserves it"; this checkout's own file is never counted.
+function Get-YReservedPorts([string]$Root, [string]$LocalPath, [string[]]$WorktreeRoots = $null, [string]$DevRoot = '') {
+    if ($null -eq $WorktreeRoots) { $WorktreeRoots = @(Get-YGitWorktreeRoots $Root) }
+    $own = [IO.Path]::GetFullPath($LocalPath)
+    $files = [ordered]@{}
+    foreach ($wt in $WorktreeRoots) {
+        $candidate = [IO.Path]::GetFullPath((Join-Path $wt '.ylaunch.local'))
+        if (Test-Path -LiteralPath $candidate) { $files[$candidate.ToLowerInvariant()] = $candidate }
+    }
+    if (-not $DevRoot -and $WorktreeRoots.Count -gt 0) { $DevRoot = Split-Path ([string]$WorktreeRoots[0]) -Parent }
+    if ($DevRoot -and (Test-Path -LiteralPath $DevRoot)) {
+        $patterns = @('*\.ylaunch.local', '*\.worktrees\*\.ylaunch.local', '*\.claude\worktrees\*\.ylaunch.local',
+                      '*\*\.ylaunch.local', '*\*\.worktrees\*\.ylaunch.local', '*\*\.claude\worktrees\*\.ylaunch.local')
+        foreach ($pattern in $patterns) {
+            foreach ($item in @(Get-ChildItem -Path (Join-Path $DevRoot $pattern) -Force -File -ErrorAction SilentlyContinue)) {
+                $files[$item.FullName.ToLowerInvariant()] = $item.FullName
+            }
+        }
+    }
+    $reserved = @{}
+    foreach ($file in $files.Values) {
+        if ($file -ieq $own) { continue }
+        # Another checkout's file may be locked or denied: skip it visibly, never crash the port choice.
+        try { $settings = Read-YLocalSettings $file }
+        catch {
+            Write-Warning "Cannot read $file ($($_.Exception.Message)); the ports it reserves are not taken into account."
+            continue
+        }
+        foreach ($key in $settings.Keys) {
+            if ($key -notmatch '(?i)PORT' -or $settings[$key] -notmatch '^\d{2,5}$') { continue }
+            $port = [int]$settings[$key]
+            if (-not $reserved.ContainsKey($port)) { $reserved[$port] = $file }
+        }
+    }
+    return $reserved
+}
+
+# True when nothing listens on the port, or every listener is a process of this checkout (its own
+# running instance keeps its ports across a re-run). Any other listener makes the port unusable.
+function Test-YPortFreeOrOwned([int]$Port, [string[]]$OwnPrefixes) {
+    if (Test-YPortFree $Port) { return $true }
+    $holders = @(Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue |
+        Select-Object -ExpandProperty OwningProcess -Unique | Where-Object { $_ -ne 0 -and $_ -ne 4 })
+    if ($holders.Count -eq 0) { return $false }
+    foreach ($holderId in $holders) {
+        $info = Get-CimInstance Win32_Process -Filter "ProcessId=$holderId" -ErrorAction SilentlyContinue
+        if (-not (Test-YOwnedProcess $info $OwnPrefixes)) { return $false }
+    }
+    return $true
+}
+
+# The port set of a worktree: the first slot (default + 10 * slot, slots 1 to 50, ascending, hence
+# deterministic) whose ports are not listening and not reserved by another checkout. A set this
+# checkout already holds in its .ylaunch.local is kept as it is (stable across re-runs) while every
+# port stays unreserved and free-or-owned. $Reserved is port -> reserving file.
+function Select-YWorktreePorts([hashtable]$Defaults, [hashtable]$Existing, [hashtable]$Reserved, [string[]]$OwnPrefixes) {
+    $kept = [ordered]@{}
+    foreach ($key in $Defaults.Keys) {
+        if (-not $Existing.Contains($key) -or [string]$Existing[$key] -notmatch '^\d{2,5}$') { $kept = $null; break }
+        $port = [int]$Existing[$key]
+        if ($Reserved.ContainsKey($port) -or -not (Test-YPortFreeOrOwned $port $OwnPrefixes)) { $kept = $null; break }
+        $kept[$key] = $port
+    }
+    if ($kept -and $kept.Count -gt 0) { return @{ Ports = $kept; Kept = $true; Skipped = @{} } }
+
+    $skipped = @{}
+    for ($slot = 1; $slot -le 50; $slot++) {
+        $candidate = [ordered]@{}
+        $ok = $true
+        foreach ($key in $Defaults.Keys) {
+            $port = $Defaults[$key] + ($slot * 10)
+            if ($Reserved.ContainsKey($port)) { $skipped[$port] = $Reserved[$port]; $ok = $false; break }
+            if (-not (Test-YPortFree $port)) { $ok = $false; break }
+            $candidate[$key] = $port
+        }
+        if ($ok) { return @{ Ports = $candidate; Kept = $false; Skipped = $skipped } }
+    }
+    throw "No free port set found (50 slots scanned above the defaults, skipping bound ports and ports reserved by other checkouts)."
+}
+
+# -w: this checkout's own non-default port set in .ylaunch.local, never a port that listens now nor
+# one that another checkout's .ylaunch.local reserves (other worktrees of this repository, sibling
+# projects and their worktrees under the dev root). A set already written here is kept while still
+# valid, so a re-run is stable; it is renewed when another checkout took it or a foreign process
+# listens on it. LABEL is kept, WORKTREE is always the checkout folder name.
 function New-YWorktreePorts([hashtable]$Config, [string]$Root, [string]$LocalPath, [string]$Reason) {
     $defaults = Get-YPortKeys $Config
     $existing = Read-YLocalSettings $LocalPath
-    $reserved = @($defaults.Keys | Where-Object { $existing.Contains($_) } | ForEach-Object { [int]$existing[$_] })
-    $picked = $null
-    for ($slot = 1; $slot -le 50 -and -not $picked; $slot++) {
-        $candidate = [ordered]@{}
-        $ok = $true
-        foreach ($key in $defaults.Keys) {
-            $port = $defaults[$key] + ($slot * 10)
-            if ($reserved -contains $port -or -not (Test-YPortFree $port)) { $ok = $false; break }
-            $candidate[$key] = $port
-        }
-        if ($ok) { $picked = $candidate }
+    $reserved = Get-YReservedPorts -Root $Root -LocalPath $LocalPath
+    $choice = Select-YWorktreePorts -Defaults $defaults -Existing $existing -Reserved $reserved -OwnPrefixes (Get-YOwnPrefixes $Root $Config)
+    $picked = $choice.Ports
+    foreach ($port in @($choice.Skipped.Keys | Sort-Object)) {
+        Write-Host "  Port $port skipped: reserved by $($choice.Skipped[$port])" -ForegroundColor DarkYellow
     }
-    if (-not $picked) { throw "No free port set found (50 slots scanned above the defaults)." }
 
     $folder = Split-Path $Root -Leaf
     $label = if ($existing.Contains('LABEL') -and $existing['LABEL']) { $existing['LABEL'] } else { $folder }
@@ -309,7 +487,8 @@ function New-YWorktreePorts([hashtable]$Config, [string]$Root, [string]$LocalPat
     $lines += "WORKTREE=$folder"
     ($lines -join "`n") | Set-Content -LiteralPath $LocalPath -Encoding utf8
     $summary = ($picked.Keys | ForEach-Object { "$_=$($picked[$_])" }) -join ', '
-    Write-Host "  .ylaunch.local written: $summary, label '$label'." -ForegroundColor Green
+    $verb = if ($choice.Kept) { 'kept' } else { 'written' }
+    Write-Host "  .ylaunch.local ${verb}: $summary, label '$label'." -ForegroundColor Green
 }
 
 function Resolve-YRuntime([hashtable]$Config, [string]$Root, [hashtable]$Options) {
@@ -405,10 +584,11 @@ function Show-YVersionGuard([string]$Root, [string]$Solution) {
             if (-not $report -or -not $report.PSObject.Properties['projects']) {
                 throw 'NuGet JSON contains no projects collection.'
             }
-            # Only the three compiler packages named by STD-SDKPIN qualify, at the floor's exact pin.
+            # Only the three compiler packages named by STD-SDKPIN qualify, at or below the floor's pin (an older
+            # Roslyn is legal, and EF Core Design 11.0.x requires exactly 5.9.0 on the 11.0.1xx floor).
             $floorVersion = [version]$floor
             $band = '{0}.{1}.{2}' -f $floorVersion.Major, $floorVersion.Minor, [math]::Floor($floorVersion.Build / 100)
-            $roslynPins = @{ '9.0.1' = '4.12.0'; '10.0.1' = '5.0.0'; '10.0.2' = '5.3.0'; '10.0.3' = '5.6.0'; '10.0.4' = '5.9.0' }
+            $roslynPins = @{ '9.0.1' = '4.12.0'; '10.0.1' = '5.0.0'; '10.0.2' = '5.3.0'; '10.0.3' = '5.6.0'; '10.0.4' = '5.9.0'; '11.0.1' = '5.12.0' }
             $compilerPackages = @('Microsoft.CodeAnalysis.CSharp', 'Microsoft.CodeAnalysis.CSharp.Workspaces', 'Microsoft.CodeAnalysis.Workspaces.Common')
             $count = 0
             $pinned = 0
@@ -429,7 +609,10 @@ function Show-YVersionGuard([string]$Root, [string]$Solution) {
                         if ($package.PSObject.Properties['latestVersion'] -and $package.latestVersion -notmatch '^\d') { continue }
                         $resolvedMajor = if ($package.resolvedVersion -match '^(\d+)\.') { [int]$Matches[1] } else { -1 }
                         $latestMajor = if ($package.PSObject.Properties['latestVersion'] -and $package.latestVersion -match '^(\d+)\.') { [int]$Matches[1] } else { -1 }
-                        if ($roslynPins.ContainsKey($band) -and $package.id -in $compilerPackages -and $package.resolvedVersion -eq $roslynPins[$band]) {
+                        $resolvedRoslyn = $null
+                        $heldRoslyn = $roslynPins.ContainsKey($band) -and $package.id -in $compilerPackages -and
+                            [version]::TryParse($package.resolvedVersion, [ref]$resolvedRoslyn) -and $resolvedRoslyn -le [version]$roslynPins[$band]
+                        if ($heldRoslyn) {
                             $pinned++
                         } elseif ($tfmMajor -gt 0 -and $resolvedMajor -eq $tfmMajor -and $latestMajor -gt $tfmMajor) {
                             $aligned["$($package.id)|$($package.resolvedVersion)"] = $true
@@ -468,7 +651,7 @@ function Show-YVersionGuard([string]$Root, [string]$Solution) {
                 Write-Host "  [guard] $count NuGet package reference(s) outdated (dotnet list package --outdated$scope)." -ForegroundColor Yellow
             }
             if ($pinned -gt 0) {
-                Write-Host "  [guard] $pinned Roslyn package reference(s) deliberately held at $($roslynPins[$band]) for SDK floor $floor (STD-SDKPIN)." -ForegroundColor DarkGray
+                Write-Host "  [guard] $pinned Roslyn package reference(s) deliberately held at or below $($roslynPins[$band]) for SDK floor $floor (STD-SDKPIN)." -ForegroundColor DarkGray
             }
         } catch {
             Write-Host "  [guard] NuGet update check unreadable: package freshness could not be verified ($($_.Exception.Message))." -ForegroundColor Yellow
@@ -675,11 +858,10 @@ function Invoke-YSnapshotRetention([string]$Dir) {
 function Start-YDatabase([hashtable]$Db, [string]$Root) {
     if (-not $Db -or $Db.Kind -ne 'PostgresDocker') { return }
     Write-YStep "Ensuring the local PostgreSQL ($($Db.Container)) is running..."
-    $running = & docker ps --filter "name=^/$($Db.Container)$" --format "{{.Names}}" 2>$null
-    if ($running -ne $Db.Container) {
-        & docker compose -f (Resolve-YPath $Root $Db.Compose) up -d | Out-Host
-        if ($LASTEXITCODE -ne 0) { throw "docker compose up failed for $($Db.Container). Is Docker Desktop running?" }
-    }
+    # Always 'up -d': Compose compares the configuration hash and recreates the container only when the file
+    # changed (the data stays in the volume); an up-to-date running container is left as is.
+    & docker compose -f (Resolve-YPath $Root $Db.Compose) up -d | Out-Host
+    if ($LASTEXITCODE -ne 0) { throw "docker compose up failed for $($Db.Container). Is Docker Desktop running?" }
     for ($i = 0; $i -lt 120; $i++) {
         $health = & docker inspect --format '{{.State.Health.Status}}' $Db.Container 2>$null
         if ($health -eq 'healthy') { Write-Host "  Database healthy." -ForegroundColor Green; return }
@@ -783,21 +965,26 @@ function Invoke-YTestRun {
     Write-YStep $Label
     New-Item -ItemType Directory -Force -Path $ResultsDir | Out-Null
     $safe = ($Label -replace '[^A-Za-z0-9]+', '-').Trim('-').ToLowerInvariant()
-    $trxName = "{0}-{1:yyyyMMdd-HHmmssfff}.trx" -f $safe, (Get-Date)
+    $stem = "{0}-{1:yyyyMMdd-HHmmssfff}" -f $safe, (Get-Date)
+    # One directory per run, and no imposed TRX file name: a multi-target test project writes one TRX per
+    # target framework (MTP names them <assembly>_<tfm>_<arch>.trx, VSTest appends the TFM to the prefix),
+    # so no target overwrites another and the counters below sum every target.
+    $runDir = Join-Path $ResultsDir $stem
+    New-Item -ItemType Directory -Force -Path $runDir | Out-Null
     if ($Runner -eq 'MTP') {
         $switch = if ($Target -match '\.slnx?$') { '--solution' } else { '--project' }
         $arguments = @('test', $switch, $Target, '--no-build', '--configuration', 'Debug', '--no-progress',
-                       '--report-trx', '--report-trx-filename', $trxName, '--results-directory', $ResultsDir)
+                       '--report-trx', '--results-directory', $runDir)
     } else {
         $arguments = @('test', $Target, '--no-build', '--configuration', 'Debug', '--nologo',
-                       '--logger', "trx;LogFileName=$trxName", '--results-directory', $ResultsDir)
+                       '--logger', "trx;LogFilePrefix=$safe", '--results-directory', $runDir)
     }
     $arguments += $ExtraArgs
 
     $saved = @{}
     foreach ($k in $Env.Keys) { $saved[$k] = [Environment]::GetEnvironmentVariable($k); [Environment]::SetEnvironmentVariable($k, [string]$Env[$k]) }
     $sw = [Diagnostics.Stopwatch]::StartNew()
-    $logPath = Join-Path $ResultsDir ($trxName -replace '\.trx$', '.log')
+    $logPath = Join-Path $ResultsDir "$stem.log"
     try {
         Push-Location -LiteralPath $Root
         try { & dotnet @arguments 2>&1 | Tee-Object -FilePath $logPath | Out-Host; $exitCode = $LASTEXITCODE } finally { Pop-Location }
@@ -806,10 +993,22 @@ function Invoke-YTestRun {
     }
     $sw.Stop()
 
-    $trxPath = Join-Path $ResultsDir $trxName
-    $counters = Read-YTrxCounters $trxPath
+    # Top level only: the SDK may also write a merged copy under merged\, which would count every test twice.
+    $trxFiles = @(Get-ChildItem -LiteralPath $runDir -Filter '*.trx' -File | Sort-Object Name)
+    $counters = $null
+    $unreadable = $false
+    foreach ($trx in $trxFiles) {
+        $c = Read-YTrxCounters $trx.FullName
+        if (-not $c) { $unreadable = $true; continue }
+        if (-not $counters) { $counters = @{ Total = 0; Passed = 0; Failed = 0; Skipped = 0 } }
+        foreach ($k in 'Total', 'Passed', 'Failed', 'Skipped') { $counters[$k] += $c[$k] }
+    }
+    $trxPath = $runDir
     $result = @{ Label = $Label; ExitCode = $exitCode; Total = 0; Passed = 0; Failed = 0; Skipped = 0; Problem = $null }
-    if (-not $counters) {
+    if ($unreadable) {
+        $result.Problem = "unreadable TRX in ${runDir}: the suite cannot be proven to have run"
+        if ($counters) { $result.Total = $counters.Total; $result.Passed = $counters.Passed; $result.Failed = $counters.Failed; $result.Skipped = $counters.Skipped }
+    } elseif (-not $counters) {
         $result.Problem = "no TRX produced ($trxPath): the suite cannot be proven to have run"
     } else {
         $result.Total = $counters.Total; $result.Passed = $counters.Passed; $result.Failed = $counters.Failed; $result.Skipped = $counters.Skipped
@@ -819,7 +1018,7 @@ function Invoke-YTestRun {
     $color = if ($result.Problem -or $result.Failed -gt 0) { 'Red' } else { 'Green' }
     Write-Host ("  {0}: {1} passed, {2} failed, {3} skipped, total {4} ({5:N1}s)" -f $Label, $result.Passed, $result.Failed, $result.Skipped, $result.Total, $sw.Elapsed.TotalSeconds) -ForegroundColor $color
     if ($result.Problem) { Write-Host "  $($result.Problem)" -ForegroundColor Red }
-    if ($counters) { Write-Host "  TRX: $trxPath" -ForegroundColor DarkGray }
+    foreach ($trx in $trxFiles) { Write-Host "  TRX: $($trx.FullName)" -ForegroundColor DarkGray }
     return $result
 }
 
@@ -1313,7 +1512,7 @@ function Invoke-YLaunchCore([hashtable]$Config, [string]$Root, [hashtable]$Optio
 
     # ---------- 5. start ----------
     if ($hasMaui -and -not $hasWeb) {
-        Show-YSeedAccounts $Config $Root
+        Show-YSeedAccounts $Config $Root $runtime
         Start-YMauiApp -Config $Config -Root $Root -Runtime $runtime -HotReload $hotReload -DebugPort $debugPort -Silent $silent
         return
     }
@@ -1342,7 +1541,7 @@ function Invoke-YLaunchCore([hashtable]$Config, [string]$Root, [hashtable]$Optio
         } else {
             Write-YStep "Ready (no browser with -s)"
         }
-        Show-YSeedAccounts $Config $Root
+        Show-YSeedAccounts $Config $Root $runtime
         Watch-YWebComponents -Jobs $jobs -Config $Config -Root $Root -Desktop $desktop
     }
 }

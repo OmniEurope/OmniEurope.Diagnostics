@@ -14,3 +14,6 @@ coverage/
 
 # Local rule-checker settings, not part of the published repository
 /.config/verify-rules.json
+
+# Temporary worktree folders
+.worktrees/
