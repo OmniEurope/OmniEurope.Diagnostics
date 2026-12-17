@@ -3,10 +3,12 @@
     <Project Path="samples/OmniEurope.Diagnostics.Sample.Maui/OmniEurope.Diagnostics.Sample.Maui.csproj" />
   </Folder>
   <Folder Name="/src/">
+    <Project Path="src/OmniEurope.Diagnostics/OmniEurope.Diagnostics.csproj" />
     <Project Path="src/OmniEurope.Diagnostics.Core/OmniEurope.Diagnostics.Core.csproj" />
     <Project Path="src/OmniEurope.Diagnostics.Maui/OmniEurope.Diagnostics.Maui.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/OmniEurope.Diagnostics.Maui.Tests/OmniEurope.Diagnostics.Maui.Tests.csproj" />
+    <Project Path="tests/OmniEurope.Diagnostics.Tests/OmniEurope.Diagnostics.Tests.csproj" />
   </Folder>
 </Solution>
