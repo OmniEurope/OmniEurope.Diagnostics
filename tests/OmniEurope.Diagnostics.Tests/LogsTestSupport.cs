@@ -83,7 +83,8 @@ internal sealed class LogsHost : IAsyncDisposable
 
     public static async Task<LogsHost> StartAsync(
         string directory, Action<LogsOptions>? configure = null, string pattern = "/logs", TimeProvider? time = null,
-        string? contentRoot = null, Action<IServiceCollection>? before = null, Action<IServiceCollection>? after = null)
+        string? contentRoot = null, Action<IServiceCollection>? before = null, Action<IServiceCollection>? after = null,
+        Action<WebApplication>? beforeMap = null)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { ContentRootPath = contentRoot });
         builder.WebHost.UseTestServer();
@@ -103,6 +104,7 @@ internal sealed class LogsHost : IAsyncDisposable
             CultureInfo.CurrentCulture = CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo("fr-FR");
             return next(context);
         });
+        beforeMap?.Invoke(app);
         app.MapOmniLogs(pattern);
         await app.StartAsync(TestContext.Current.CancellationToken);
         return new LogsHost(app);

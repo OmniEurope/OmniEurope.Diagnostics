@@ -161,10 +161,10 @@ internal sealed class LogsEndpointHandlers(string pattern)
         if (ParseDays(form["days"]) is not { } days)
             return Refused(services, "RefusedDays");
         var purged = await services.Journal.PurgeAsync(days, context.RequestAborted);
-        return TypedResults.Redirect(Links(context).Rules + QueryString.Create([
+        return RedirectToRules(context, QueryString.Create([
             KeyValuePair.Create("purged", (string?)purged.Deleted.ToString(CultureInfo.InvariantCulture)),
             KeyValuePair.Create("failed", (string?)purged.Failed.ToString(CultureInfo.InvariantCulture)),
-        ]).ToUriComponent());
+        ]));
     }
 
     private async Task<IResult> AddRule(HttpContext context, Services services, IFormCollection form)
@@ -178,12 +178,20 @@ internal sealed class LogsEndpointHandlers(string pattern)
 
     private IResult Saved(HttpContext context, LogRuleUpdate update, string done) => update switch
     {
-        LogRuleUpdate.Saved => TypedResults.Redirect(Links(context).Rules + QueryString.Create("done", done).ToUriComponent()),
+        LogRuleUpdate.Saved => RedirectToRules(context, QueryString.Create("done", done)),
         LogRuleUpdate.NotFound => TypedResults.NotFound(),
         LogRuleUpdate.WriteFailed => TypedResults.Text(Services.Of(context).Strings["RulesWriteFailed"], "text/plain; charset=utf-8",
             statusCode: StatusCodes.Status500InternalServerError),
         _ => TypedResults.Conflict(),
     };
+
+    /// <summary>Redirects to the rules page with <paramref name="query"/>; the host's path base is part of the target, so a
+    /// target that is not a local path (a path base such as <c>//other.example</c>) is refused instead of followed.</summary>
+    private IResult RedirectToRules(HttpContext context, QueryString query)
+    {
+        var target = Links(context).Rules + query.ToUriComponent();
+        return LocalPath.IsLocal(target) ? TypedResults.LocalRedirect(target) : TypedResults.BadRequest();
+    }
 
     private static IResult Refused(Services services, string reason) =>
         TypedResults.Text(services.Strings[reason], "text/plain; charset=utf-8", statusCode: StatusCodes.Status400BadRequest);
