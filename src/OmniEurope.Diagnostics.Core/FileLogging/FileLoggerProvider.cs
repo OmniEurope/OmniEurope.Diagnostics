@@ -13,7 +13,7 @@ namespace OmniEurope.Diagnostics.FileLogging;
 /// line to the background <see cref="LogFileWriter"/>. Disposed by the container, which flushes the queue.
 /// </summary>
 [ProviderAlias(FileLoggingBuilderExtensions.ProviderAlias)]
-internal sealed class FileLoggerProvider : ILoggerProvider, ISupportExternalScope
+internal sealed class FileLoggerProvider : ILoggerProvider, ISupportExternalScope, IFileLogSink
 {
     private readonly ConcurrentDictionary<string, FileLogger> _loggers = new(StringComparer.Ordinal);
     private readonly LogFileWriter _writer;
@@ -53,11 +53,14 @@ internal sealed class FileLoggerProvider : ILoggerProvider, ISupportExternalScop
     /// <inheritdoc />
     public void Dispose() => _writer.Dispose();
 
-    internal IExternalScopeProvider? Scopes => _scopes;
+    /// <inheritdoc />
+    public IExternalScopeProvider? Scopes => _scopes;
 
-    internal bool IsEnabled(LogLevel level) => level != LogLevel.None && level >= _minLevel;
+    /// <inheritdoc />
+    public bool IsEnabled(LogLevel level) => level != LogLevel.None && level >= _minLevel;
 
-    internal void Write<TState>(
+    /// <inheritdoc />
+    public void Write<TState>(
         string category, LogLevel level, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
     {
         var now = _time.GetUtcNow();
@@ -95,7 +98,7 @@ internal sealed class FileLoggerProvider : ILoggerProvider, ISupportExternalScop
 }
 
 /// <summary>A category's logger: filters by the provider's level and passes the entry on.</summary>
-internal sealed class FileLogger(string category, FileLoggerProvider provider) : ILogger
+internal sealed class FileLogger(string category, IFileLogSink provider) : ILogger
 {
     /// <inheritdoc />
     public IDisposable BeginScope<TState>(TState state) where TState : notnull =>

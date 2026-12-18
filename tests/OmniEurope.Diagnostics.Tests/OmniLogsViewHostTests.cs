@@ -22,6 +22,15 @@ public sealed class OmniLogsViewHostTests : IDisposable
 
     private static string Alert(IRenderedComponent<OmniLogsView> view) => view.Find("p[role=alert]").TextContent;
 
+    /// <summary>Hands the view a counting journal over the harness's files, and the change signal the test raises.</summary>
+    private JournalDouble Serve(ManualChanges changes)
+    {
+        var journal = new JournalDouble(_harness.Journal());
+        _harness.Context.Services.AddSingleton<ILogChanges>(changes);
+        _harness.Context.Services.AddSingleton<ILogJournal>(journal);
+        return journal;
+    }
+
     private static void Follow(IRenderedComponent<OmniLogsView> view, bool on) => view.Find("input[type=checkbox]").Change(on);
 
     [Fact]
@@ -50,9 +59,7 @@ public sealed class OmniLogsViewHostTests : IDisposable
     {
         _harness.SeedApp();
         var changes = new ManualChanges();
-        var journal = new JournalDouble(_harness.Journal());
-        _harness.Context.Services.AddSingleton<ILogChanges>(changes);
-        _harness.Context.Services.AddSingleton<ILogJournal>(journal);
+        var journal = Serve(changes);
         var view = _harness.Render();
         Assert.Equal(1, journal.Searches);
 
@@ -79,9 +86,7 @@ public sealed class OmniLogsViewHostTests : IDisposable
     {
         _harness.SeedApp();
         var changes = new ManualChanges(forgetsUnsubscriptions: true);
-        var journal = new JournalDouble(_harness.Journal());
-        _harness.Context.Services.AddSingleton<ILogChanges>(changes);
-        _harness.Context.Services.AddSingleton<ILogJournal>(journal);
+        var journal = Serve(changes);
         var view = _harness.Render();
         Follow(view, on: true);
         Eventually(view, () => Assert.Equal(2, journal.Searches));
@@ -102,20 +107,7 @@ public sealed class OmniLogsViewHostTests : IDisposable
         var journal = new JournalDouble(_harness.Journal());
         _harness.Context.Services.AddSingleton<ILogJournal>(journal);
         var view = _harness.Render();
-        journal.OnSearch = async (_, token) =>
-        {
-            started.TrySetResult();
-            try
-            {
-                await Task.Delay(Timeout.Infinite, token);
-            }
-            catch (OperationCanceledException)
-            {
-                cancelled.TrySetResult();
-                throw;
-            }
-            throw new InvalidOperationException("unreachable");
-        };
+        journal.OnSearch = HangUntilCancelled();
 
         Press(view, "Actualiser");
         await started.Task.WaitAsync(TimeSpan.FromSeconds(10), Xunit.TestContext.Current.CancellationToken);
@@ -128,7 +120,16 @@ public sealed class OmniLogsViewHostTests : IDisposable
 
         started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         cancelled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        journal.OnSearch = async (_, token) =>
+        journal.OnSearch = HangUntilCancelled();
+        Press(view, "Actualiser");
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(10), Xunit.TestContext.Current.CancellationToken);
+
+        view.Instance.Dispose();
+
+        await cancelled.Task.WaitAsync(TimeSpan.FromSeconds(10), Xunit.TestContext.Current.CancellationToken);
+
+        // A search that waits until it is cancelled, and says so.
+        Func<LogSearch, CancellationToken, Task<LogSearchResult>> HangUntilCancelled() => async (_, token) =>
         {
             started.TrySetResult();
             try
@@ -142,12 +143,6 @@ public sealed class OmniLogsViewHostTests : IDisposable
             }
             throw new InvalidOperationException("unreachable");
         };
-        Press(view, "Actualiser");
-        await started.Task.WaitAsync(TimeSpan.FromSeconds(10), Xunit.TestContext.Current.CancellationToken);
-
-        view.Instance.Dispose();
-
-        await cancelled.Task.WaitAsync(TimeSpan.FromSeconds(10), Xunit.TestContext.Current.CancellationToken);
     }
 
     [Fact]

@@ -119,13 +119,8 @@ public sealed class FileLoggingConfidentialTests : IDisposable
             ["OmniLogs:File:Directory"] = "logs",
             ["OmniLogs:File:Confidential"] = "true",
         });
-        builder.Services.AddSingleton<TimeProvider>(new FixedTime(FileLogs.Noon));
         builder.Logging.AddOmniFileLogging();
-        using (var host = builder.Build())
-        {
-            host.Start();
-            host.Services.GetRequiredService<ILoggerFactory>().CreateLogger("Cat").LogInformation("Opened {Path}", SecretPath);
-        }
+        FileLogs.RunHost(builder, factory => factory.CreateLogger("Cat").LogInformation("Opened {Path}", SecretPath));
 
         var line = Assert.Single(FileLogs.Lines(Path.Combine(_folder.Path, "logs", "app-20261108.json")), text => text.Contains("Opened", StringComparison.Ordinal));
         Assert.Contains("\"@mt\":\"Opened {Path}\"", line, StringComparison.Ordinal);

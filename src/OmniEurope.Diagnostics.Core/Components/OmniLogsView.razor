@@ -121,7 +121,7 @@
         <h3 id="omni-logs-purge">@L["PurgeTitle"]</h3>
         <p>
             <label for="omni-logs-days">@L["PurgeDaysBefore"]</label>
-            <input id="omni-logs-days" type="number" min="1" max="@MaxPurgeDays" size="4" disabled="@(_purgeAsk is not null)" @bind="_purgeDays" /> @L["PurgeDaysAfter"]
+            <input id="omni-logs-days" type="number" min="1" max="@LogPurge.MaxDays" size="4" disabled="@(_purgeAsk is not null)" @bind="_purgeDays" /> @L["PurgeDaysAfter"]
         </p>
         @if (_purgeAsk is { } ask)
         {

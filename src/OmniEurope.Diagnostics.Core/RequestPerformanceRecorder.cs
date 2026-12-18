@@ -185,7 +185,7 @@ public sealed class RequestPerformanceRecorder : IHostedService, IDisposable
     public OperationTiming StartOperation(string name)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
-        return new OperationTiming(this, name, _time.GetTimestamp());
+        return new OperationTiming(RecordElapsed, name, _time.GetTimestamp());
     }
 
     /// <summary>

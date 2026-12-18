@@ -22,12 +22,6 @@ namespace OmniEurope.Diagnostics.Components;
 /// </summary>
 public partial class OmniLogsView : IDisposable
 {
-    /// <summary>The most days a purge accepts: a hundred years.</summary>
-    internal const int MaxPurgeDays = 36500;
-
-    /// <summary>The days the purge starts from.</summary>
-    internal const int DefaultPurgeDays = 30;
-
     private static readonly LogSearch Everything = new() { AllTabs = true };
 
     private readonly CancellationTokenSource _lifetime = new();
@@ -52,7 +46,7 @@ public partial class OmniLogsView : IDisposable
     private volatile bool _disposed;
     private string _pattern = "";
     private string _category = "";
-    private int _purgeDays = DefaultPurgeDays;
+    private int _purgeDays = LogPurge.DefaultDays;
     private PurgeQuestion? _purgeAsk;
     private LogPurgeResult? _purged;
 
@@ -260,7 +254,7 @@ public partial class OmniLogsView : IDisposable
     private void AskPurge()
     {
         _purged = null;
-        if (_purgeDays is < 1 or > MaxPurgeDays)
+        if (_purgeDays is < 1 or > LogPurge.MaxDays)
         {
             _message = new ViewMessage(L["RefusedDays"], IsError: true);
             return;
@@ -343,13 +337,5 @@ public partial class OmniLogsView : IDisposable
     /// <summary>The level as the reader says it; the enum name stays the value of the select.</summary>
     private string Severity(LogSeverity level) => L["Severity" + level].Value;
 
-    private string IssueText(LogFileIssue issue)
-    {
-        if (issue.Failed)
-            return L["FileFailed"];
-        var text = issue.UnreadableCount == 1 ? L["FileUnreadableOne"].Value : Format("FileUnreadable", LogsFormat.Count(issue.UnreadableCount));
-        return issue.Lines.Count == 0
-            ? text + "."
-            : text + " " + Format("UnreadableLines", string.Join(", ", issue.Lines.Select(line => LogsFormat.Count(line)))) + ".";
-    }
+    private string IssueText(LogFileIssue issue) => LogsFormat.IssueText(issue, L);
 }

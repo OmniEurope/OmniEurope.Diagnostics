@@ -71,15 +71,13 @@ public sealed class FileLoggingFilterTests : IDisposable
     {
         var builder = Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings { ContentRootPath = _folder.Path });
         builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?> { ["OmniLogs:File:Directory"] = "logs" });
-        builder.Services.AddSingleton<TimeProvider>(new FixedTime(FileLogs.Noon));
         builder.Logging.AddOmniFileLogging(options => options.Filter = candidate => !candidate.Message.Contains("noise", StringComparison.Ordinal));
-        using (var host = builder.Build())
+        FileLogs.RunHost(builder, factory =>
         {
-            host.Start();
-            var logger = host.Services.GetRequiredService<ILoggerFactory>().CreateLogger("Cat");
+            var logger = factory.CreateLogger("Cat");
             logger.LogInformation("noise");
             logger.LogInformation("signal");
-        }
+        });
 
         var lines = FileLogs.Lines(Path.Combine(_folder.Path, "logs", "app-20261108.json"));
         Assert.Contains(lines, line => line.Contains("\"@m\":\"signal\"", StringComparison.Ordinal));

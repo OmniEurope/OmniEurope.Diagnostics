@@ -7,43 +7,22 @@ namespace OmniEurope.Diagnostics.Tests;
 
 /// <summary>The caller's exclusions, plain-text files, several file patterns and the asynchronous reading, over a real
 /// folder and the journal a host resolves.</summary>
-public sealed class LogSearchAdditionsTests : IDisposable
+public sealed class LogSearchAdditionsTests : LogJournalTestBase
 {
     private static readonly DateTime Day = new(2026, 11, 8, 0, 0, 0, DateTimeKind.Utc);
-    private readonly TempLogFolder _folder = new();
-    private readonly List<ServiceProvider> _providers = [];
 
-    public void Dispose()
-    {
-        foreach (var provider in _providers)
-            provider.Dispose();
-        _folder.Dispose();
-    }
-
-    private static CancellationToken Ct => TestContext.Current.CancellationToken;
-
-    private ILogJournal Journal(string pattern = LogsOptions.DefaultFilePattern)
-    {
-        var builder = WebApplication.CreateBuilder();
-        builder.Services.AddOmniLogs(options =>
-        {
-            options.Directory = _folder.Path;
-            options.FilePattern = pattern;
-        });
-        var provider = builder.Services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
-        _providers.Add(provider);
-        return provider.CreateScope().ServiceProvider.GetRequiredService<ILogJournal>();
-    }
+    private ILogJournal Journal(string pattern = LogsOptions.DefaultFilePattern) =>
+        Journal(options => options.FilePattern = pattern);
 
     private void WriteJsonFile()
     {
-        _folder.Write("app.json", [
+        Folder.Write("app.json", [
             Clef.Line(Clef.Noon, "Hub call failed", "Error", "Microsoft.AspNetCore.SignalR.HubConnectionHandler"),
             Clef.Line(Clef.Noon.AddMinutes(1), "Health check ok", "Debug", "App.Health"),
             Clef.Line(Clef.Noon.AddMinutes(2), "Order failed", "Error", "Shop.Orders"),
             Clef.Line(Clef.Noon.AddMinutes(3), "Tenant 42 synced", "Information", "Shop.Sync"),
         ], Day);
-        _folder.Write("omni-log-rules.json", ["""{"nextId":2,"rules":[{"id":1,"pattern":"health check","enabled":true}]}"""]);
+        Folder.Write("omni-log-rules.json", ["""{"nextId":2,"rules":[{"id":1,"pattern":"health check","enabled":true}]}"""]);
     }
 
     [Fact]
@@ -84,14 +63,14 @@ public sealed class LogSearchAdditionsTests : IDisposable
     public async Task APlainTextFile_IsListedAndSearched_ATimestampedLineOpensAnEntry_ThatTheNextLinesContinue()
     {
         WriteJsonFile();
-        _folder.Write("legacy.log", [
+        Folder.Write("legacy.log", [
             "2026-11-08 11:00:00.000 +01:00 [ERR] Legacy import failed",
             "System.Exception: boom",
             "   at Legacy.Import()",
             "",
             "2026-11-08T13:30:00Z [INF] Legacy import done",
         ], Day.AddDays(-1));
-        _folder.Write("other.txt", ["not listed"]);
+        Folder.Write("other.txt", ["not listed"]);
         var journal = Journal("*.json; *.log");
 
         var files = await journal.ListFilesAsync(Ct);
@@ -111,7 +90,7 @@ public sealed class LogSearchAdditionsTests : IDisposable
     public async Task ABracketedMultilineTextLog_GivesOneEntryPerIncident_WithItsInstantLevelAndCategory()
     {
         const string separator = "--------------------------------------------------------------------------------";
-        _folder.Write("crash.log", [
+        Folder.Write("crash.log", [
             separator,
             "[2026-11-12 11:09:34.613 +01:00] Warning My.Usage.PlanService: Usage endpoint returned {Status}",
             "ExceptionType=none; HResult=0x00000000; FailureSite=none; Fingerprint=A5F56C9E6D15F49A",
@@ -176,7 +155,7 @@ public sealed class LogSearchAdditionsTests : IDisposable
     public async Task AVeryLongTrace_IsOneEntry_WithEveryLineInOrder()
     {
         const int traceLines = 20_000;
-        _folder.Write("long.log", [
+        Folder.Write("long.log", [
             "2026-11-08 11:00:00.000 +01:00 [ERR] Long failure",
             .. Enumerable.Range(1, traceLines).Select(i => "   at Frame" + i + "()"),
             "2026-11-08 11:00:01.000 +01:00 [INF] After",
@@ -191,7 +170,7 @@ public sealed class LogSearchAdditionsTests : IDisposable
     [Fact]
     public async Task ATextFileWithoutAnyTimestamp_IsDatedByItsLastWrite()
     {
-        _folder.Write("third-party.log", ["started", "stopped"], Day);
+        Folder.Write("third-party.log", ["started", "stopped"], Day);
 
         var result = await Journal("*.log").SearchAsync(new LogSearch(), Ct);
 
@@ -230,7 +209,7 @@ public sealed class LogSearchAdditionsTests : IDisposable
     public async Task AnUnreadableRulesFile_IsReported_ByTheAsynchronousLoad()
     {
         WriteJsonFile();
-        _folder.Write("omni-log-rules.json", ["{ not json"]);
+        Folder.Write("omni-log-rules.json", ["{ not json"]);
 
         var result = await Journal().SearchAsync(new LogSearch(), Ct);
 
@@ -282,11 +261,11 @@ public sealed class LogSearchAdditionsTests : IDisposable
         var builder = WebApplication.CreateBuilder();
         builder.Services.AddOmniLogs(options =>
         {
-            options.Directory = _folder.Path;
+            options.Directory = Folder.Path;
             options.FilePattern = "*.json;*.log";
         });
         var provider = builder.Services.BuildServiceProvider();
-        _providers.Add(provider);
+        Track(provider);
         var changes = (LogChangeWatcher)provider.GetRequiredService<ILogChanges>();
         var raised = 0;
         changes.Changed += (_, _) => raised++;

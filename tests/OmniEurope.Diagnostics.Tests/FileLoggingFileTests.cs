@@ -11,6 +11,22 @@ public sealed class FileLoggingFileTests : IDisposable
 
     public void Dispose() => _folder.Dispose();
 
+    /// <summary>No line of the file holds the log folder's path, as written or escaped for JSON.</summary>
+    private void AssertNoLineNamesTheFolder(string[] lines) =>
+        Assert.DoesNotContain(lines, line => line.Contains(_folder.Path, StringComparison.OrdinalIgnoreCase)
+            || line.Contains(_folder.Path.Replace("\\", "\\\\", StringComparison.Ordinal), StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>Logs three entries while the drain is held back, then lets it run and closes the provider.</summary>
+    private void LogThreeEntriesWhileTheDrainWaits(Func<string, FileStream> openFile)
+    {
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var provider = FileLogs.Provider(_folder.Path, gate: gate.Task, openFile: openFile);
+        var logger = provider.CreateLogger("Cat");
+        for (var i = 0; i < 3; i++)
+            logger.LogInformation("Entry {Number}", i);
+        gate.SetResult();
+    }
+
     [Fact]
     public void EachUtcDay_HasItsOwnFile_PickedByTheEntrysTime()
     {
@@ -114,8 +130,7 @@ public sealed class FileLoggingFileTests : IDisposable
         Assert.Equal("The old log file {FileName} could not be deleted: {Error}", warning.Text("@mt"));
         Assert.Equal($"UnauthorizedAccessException: Access to the path '{Refused}' is denied.", warning.Text("Error"));
         Assert.Equal($"The old log file {Refused} could not be deleted: UnauthorizedAccessException: Access to the path '{Refused}' is denied.", warning.Text("@m"));
-        Assert.DoesNotContain(lines, line => line.Contains(_folder.Path, StringComparison.OrdinalIgnoreCase)
-            || line.Contains(_folder.Path.Replace("\\", "\\\\", StringComparison.Ordinal), StringComparison.OrdinalIgnoreCase));
+        AssertNoLineNamesTheFolder(lines);
     }
 
     [Fact]
@@ -135,8 +150,7 @@ public sealed class FileLoggingFileTests : IDisposable
         Assert.Equal("Warning", warning.Text("@l"));
         Assert.Equal("The log folder could not be listed to delete the old log files: {Error}", warning.Text("@mt"));
         Assert.Equal($"UnauthorizedAccessException: Access to the path '{folderName}' is denied.", warning.Text("Error"));
-        Assert.DoesNotContain(lines, line => line.Contains(_folder.Path, StringComparison.OrdinalIgnoreCase)
-            || line.Contains(_folder.Path.Replace("\\", "\\\\", StringComparison.Ordinal), StringComparison.OrdinalIgnoreCase));
+        AssertNoLineNamesTheFolder(lines);
     }
 
     [Fact]
@@ -226,14 +240,7 @@ public sealed class FileLoggingFileTests : IDisposable
     [Fact]
     public void LinesLostByAFailedFlush_AreCounted_AndReportedByTheWarning()
     {
-        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        using (var provider = FileLogs.Provider(_folder.Path, gate: gate.Task, openFile: FileLogs.FirstFileFails(onFlush: true, onDispose: false)))
-        {
-            var logger = provider.CreateLogger("Cat");
-            for (var i = 0; i < 3; i++)
-                logger.LogInformation("Entry {Number}", i);
-            gate.SetResult();
-        }
+        LogThreeEntriesWhileTheDrainWaits(FileLogs.FirstFileFails(onFlush: true, onDispose: false));
 
         var warning = Assert.Single(FileLogs.Entries(_folder.File("app-20261108.json")), entry => entry.Text("SourceContext") == LogFileWriter.SourceContext);
         Assert.Equal(("Warning", "3"), (warning.Text("@l"), warning.Text("DroppedCount")));
@@ -266,14 +273,7 @@ public sealed class FileLoggingFileTests : IDisposable
         // Four openings fail: the three lines are dropped by the pass (one opening each), and the pass's own warning
         // cannot be written either (the fourth), so the count is still pending when the queue closes. The fifth
         // opening, by the final close, succeeds: the warning is written there, or never.
-        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        using (var provider = FileLogs.Provider(_folder.Path, gate: gate.Task, openFile: FileLogs.FirstOpeningsFail(failures: 4)))
-        {
-            var logger = provider.CreateLogger("Cat");
-            for (var i = 0; i < 3; i++)
-                logger.LogInformation("Entry {Number}", i);
-            gate.SetResult();
-        }
+        LogThreeEntriesWhileTheDrainWaits(FileLogs.FirstOpeningsFail(failures: 4));
 
         var warning = Assert.Single(FileLogs.Entries(_folder.File("app-20261108.json")));
         Assert.Equal(("Warning", "3"), (warning.Text("@l"), warning.Text("DroppedCount")));

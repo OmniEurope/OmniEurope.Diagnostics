@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: EUPL-1.2
 using System.Text.Json;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using OmniEurope.Diagnostics.FileLogging;
 
@@ -9,6 +11,16 @@ namespace OmniEurope.Diagnostics.Tests;
 internal static class FileLogs
 {
     public static readonly DateTimeOffset Noon = new(2026, 11, 8, 12, 0, 0, TimeSpan.Zero);
+
+    /// <summary>Builds the host on the fixed noon clock, starts it, hands its logger factory to <paramref name="log"/>,
+    /// then stops it, which flushes the file.</summary>
+    public static void RunHost(HostApplicationBuilder builder, Action<ILoggerFactory> log)
+    {
+        builder.Services.AddSingleton<TimeProvider>(new FixedTime(Noon));
+        using var host = builder.Build();
+        host.Start();
+        log(host.Services.GetRequiredService<ILoggerFactory>());
+    }
 
     /// <summary>A provider writing to <paramref name="directory"/>, its drain held until <paramref name="gate"/> completes.</summary>
     public static FileLoggerProvider Provider(
