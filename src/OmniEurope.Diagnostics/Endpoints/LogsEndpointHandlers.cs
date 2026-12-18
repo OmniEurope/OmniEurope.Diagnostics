@@ -7,8 +7,9 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Localization;
 using Microsoft.Extensions.Options;
 using OmniEurope.Diagnostics.Components;
+using OmniEurope.Diagnostics.Logs;
 
-namespace OmniEurope.Diagnostics.Logs;
+namespace OmniEurope.Diagnostics.Endpoints;
 
 /// <summary>
 /// The requests of the logs pages. Every post checks the antiforgery token itself
@@ -18,12 +19,6 @@ namespace OmniEurope.Diagnostics.Logs;
 /// <param name="pattern">The address the pages were mapped on.</param>
 internal sealed class LogsEndpointHandlers(string pattern)
 {
-    /// <summary>The purge form's days when the address names none.</summary>
-    public const int DefaultPurgeDays = 30;
-
-    /// <summary>The most days a purge accepts: a hundred years.</summary>
-    public const int MaxPurgeDays = 36500;
-
     private readonly string _pattern = pattern.Trim().Trim('/');
 
     /// <summary>GET <c>{pattern}</c>: the journal or excluded tab, or the CSV export of its selection.</summary>
@@ -99,7 +94,7 @@ internal sealed class LogsEndpointHandlers(string pattern)
         var files = await services.Journal.ListFilesAsync(cancellationToken);
         var read = await services.Journal.SearchAsync(new LogSearch { AllTabs = true }, cancellationToken);
         var pattern = Text(request["pattern"]);
-        var days = ParseDays(request["days"]) ?? DefaultPurgeDays;
+        var days = ParseDays(request["days"]) ?? LogPurge.DefaultDays;
         var now = services.Time.GetUtcNow();
         var old = files.Where(file => LogDirectory.IsOlderThan(file.LastWriteUtc.UtcDateTime, days, now)).ToList();
         var tokens = services.Antiforgery.GetAndStoreTokens(context);
@@ -215,7 +210,7 @@ internal sealed class LogsEndpointHandlers(string pattern)
     }
 
     private static int? ParseDays(Microsoft.Extensions.Primitives.StringValues value) =>
-        int.TryParse(value.ToString(), NumberStyles.None, CultureInfo.InvariantCulture, out var days) && days is >= 1 and <= MaxPurgeDays ? days : null;
+        int.TryParse(value.ToString(), NumberStyles.None, CultureInfo.InvariantCulture, out var days) && days is >= 1 and <= LogPurge.MaxDays ? days : null;
 
     private static LogPurgeResult? ParsePurge(IQueryCollection query) =>
         int.TryParse(query["purged"].ToString(), NumberStyles.None, CultureInfo.InvariantCulture, out var deleted)

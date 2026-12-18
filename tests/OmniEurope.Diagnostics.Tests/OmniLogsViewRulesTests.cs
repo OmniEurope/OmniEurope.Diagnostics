@@ -21,6 +21,19 @@ public sealed class OmniLogsViewRulesTests : IDisposable
         Eventually(view, () => Assert.NotEmpty(view.FindAll("#omni-logs-pattern")));
     }
 
+    /// <summary>Renders the view over a journal whose purge is <paramref name="onPurge"/>, opens the rules tab, asks for
+    /// the purge and confirms it.</summary>
+    private IRenderedComponent<OmniLogsView> PurgeConfirmed(Func<int, Task<LogPurgeResult>> onPurge)
+    {
+        _harness.Context.Services.AddSingleton<ILogJournal>(new JournalDouble(_harness.Journal()) { OnPurge = onPurge });
+        var view = _harness.Render();
+        OpenRules(view);
+        Press(view, "Purger");
+        Eventually(view, () => Assert.True(HasButton(view, "Confirmer la suppression")));
+        Press(view, "Confirmer la suppression");
+        return view;
+    }
+
     private static string Status(IRenderedComponent<OmniLogsView> view) => view.Find("p[role=status]").TextContent;
 
     private static string Alert(IRenderedComponent<OmniLogsView> view) => view.Find("p[role=alert]").TextContent;
@@ -225,14 +238,7 @@ public sealed class OmniLogsViewRulesTests : IDisposable
     [Fact]
     public void AFileThatCannotBeDeleted_IsReportedAfterThePurge()
     {
-        var journal = new JournalDouble(_harness.Journal()) { OnPurge = _ => Task.FromResult(new LogPurgeResult(1, 2)) };
-        _harness.Context.Services.AddSingleton<ILogJournal>(journal);
-        var view = _harness.Render();
-        OpenRules(view);
-
-        Press(view, "Purger");
-        Eventually(view, () => Assert.True(HasButton(view, "Confirmer la suppression")));
-        Press(view, "Confirmer la suppression");
+        var view = PurgeConfirmed(_ => Task.FromResult(new LogPurgeResult(1, 2)));
 
         Eventually(view, () =>
         {
@@ -244,14 +250,7 @@ public sealed class OmniLogsViewRulesTests : IDisposable
     [Fact]
     public void ThePurgeOfTheStore_ThatThrows_IsShownAsText()
     {
-        var journal = new JournalDouble(_harness.Journal()) { OnPurge = _ => throw new IOException("disk on fire") };
-        _harness.Context.Services.AddSingleton<ILogJournal>(journal);
-        var view = _harness.Render();
-        OpenRules(view);
-
-        Press(view, "Purger");
-        Eventually(view, () => Assert.True(HasButton(view, "Confirmer la suppression")));
-        Press(view, "Confirmer la suppression");
+        var view = PurgeConfirmed(_ => throw new IOException("disk on fire"));
 
         Eventually(view, () => Assert.Equal("L'opération a échoué : disk on fire", Alert(view)));
     }

@@ -13,7 +13,7 @@ using Microsoft.Extensions.Logging;
 namespace OmniEurope.Diagnostics.Tests;
 
 /// <summary>A real log folder under the temporary directory, deleted with the test.</summary>
-internal sealed class TempLogFolder : IDisposable
+public sealed class TempLogFolder : IDisposable
 {
     public TempLogFolder()
     {

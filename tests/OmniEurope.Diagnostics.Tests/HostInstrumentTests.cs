@@ -46,18 +46,15 @@ public sealed class HostInstrumentTests
     [Fact]
     public void AMeasurementWithoutAUsableName_OrDuration_IsIgnored()
     {
-        using var meter = new Meter(UniqueMeterName());
-        using var test = Recorder(meter.Name, "app.duration");
-        test.Recorder.Start();
-        var histogram = meter.CreateHistogram<double>("app.duration", unit: "ms");
+        using var listening = Listen();
 
-        histogram.Record(10);
-        histogram.Record(10, new KeyValuePair<string, object?>("operation", " "));
-        histogram.Record(10, new KeyValuePair<string, object?>("operation", 42));
-        histogram.Record(-1, new KeyValuePair<string, object?>("operation", "Import"));
-        histogram.Record(double.NaN, new KeyValuePair<string, object?>("operation", "Import"));
+        listening.Histogram.Record(10);
+        listening.Histogram.Record(10, new KeyValuePair<string, object?>("operation", " "));
+        listening.Histogram.Record(10, new KeyValuePair<string, object?>("operation", 42));
+        listening.Histogram.Record(-1, new KeyValuePair<string, object?>("operation", "Import"));
+        listening.Histogram.Record(double.NaN, new KeyValuePair<string, object?>("operation", "Import"));
 
-        Assert.Equal(0, test.Recorder.Summarize().SampleCount);
+        Assert.Equal(0, listening.Test.Recorder.Summarize().SampleCount);
     }
 
     [Theory]
@@ -70,14 +67,11 @@ public sealed class HostInstrumentTests
     [InlineData("result", "failure", true)]
     public void TheFailureTags_MarkTheOperationFailed(string key, object? value, bool succeeded)
     {
-        using var meter = new Meter(UniqueMeterName());
-        using var test = Recorder(meter.Name, "app.duration");
-        test.Recorder.Start();
-        var histogram = meter.CreateHistogram<double>("app.duration", unit: "ms");
+        using var listening = Listen();
 
-        histogram.Record(10, new KeyValuePair<string, object?>("operation", "Import"), new KeyValuePair<string, object?>(key, value));
+        listening.Histogram.Record(10, new KeyValuePair<string, object?>("operation", "Import"), new KeyValuePair<string, object?>(key, value));
 
-        Assert.Equal(succeeded, Assert.Single(test.Recorder.Summarize().Slowest).Succeeded);
+        Assert.Equal(succeeded, Assert.Single(listening.Test.Recorder.Summarize().Slowest).Succeeded);
     }
 
     [Theory]
@@ -87,14 +81,11 @@ public sealed class HostInstrumentTests
     [InlineData("By")]
     public void AHistogramWithoutASecondsOrMillisecondsUnit_IsNotHeard(string? unit)
     {
-        using var meter = new Meter(UniqueMeterName());
-        using var test = Recorder(meter.Name, "app.duration");
-        test.Recorder.Start();
-        var histogram = meter.CreateHistogram<double>("app.duration", unit: unit);
+        using var listening = Listen(unit: unit);
 
-        histogram.Record(10, new KeyValuePair<string, object?>("operation", "Import"));
+        listening.Histogram.Record(10, new KeyValuePair<string, object?>("operation", "Import"));
 
-        Assert.Equal(0, test.Recorder.Summarize().SampleCount);
+        Assert.Equal(0, listening.Test.Recorder.Summarize().SampleCount);
     }
 
     [Fact]
@@ -117,20 +108,18 @@ public sealed class HostInstrumentTests
     [Fact]
     public async Task NothingIsHeard_BeforeStart_OrAfterStop_ButRecordOperationAlwaysWorks()
     {
-        using var meter = new Meter(UniqueMeterName());
-        using var test = Recorder(meter.Name, "app.duration");
-        var histogram = meter.CreateHistogram<double>("app.duration", unit: "ms");
+        using var listening = Listen(start: false);
         var tag = new KeyValuePair<string, object?>("operation", "Heard");
 
-        histogram.Record(1, tag);
-        test.Recorder.RecordOperation("Direct", TimeSpan.FromMilliseconds(1));
-        test.Recorder.Start();
-        test.Recorder.Start();
-        histogram.Record(2, tag);
-        await test.Recorder.StopAsync(TestContext.Current.CancellationToken);
-        histogram.Record(3, tag);
+        listening.Histogram.Record(1, tag);
+        listening.Test.Recorder.RecordOperation("Direct", TimeSpan.FromMilliseconds(1));
+        listening.Test.Recorder.Start();
+        listening.Test.Recorder.Start();
+        listening.Histogram.Record(2, tag);
+        await listening.Test.Recorder.StopAsync(TestContext.Current.CancellationToken);
+        listening.Histogram.Record(3, tag);
 
-        Assert.Equal([1d, 2d], test.Recorder.Summarize().Slowest.Select(sample => sample.DurationMs).Order());
+        Assert.Equal([1d, 2d], listening.Test.Recorder.Summarize().Slowest.Select(sample => sample.DurationMs).Order());
     }
 
     [Fact]
@@ -203,5 +192,31 @@ public sealed class HostInstrumentTests
         return new TestRecorder(new ManualClock(Now), options);
     }
 
+    /// <summary>A meter of its own with a histogram named <c>app.duration</c>, and the recorder listening to it.</summary>
+    private static Listening Listen(string? unit = "ms", bool start = true) => new(unit, start);
+
     private static string UniqueMeterName() => "OmniEurope.Diagnostics.Tests." + Guid.NewGuid().ToString("N");
+
+    private sealed class Listening : IDisposable
+    {
+        private readonly Meter _meter = new(UniqueMeterName());
+
+        public Listening(string? unit, bool start)
+        {
+            Test = Recorder(_meter.Name, "app.duration");
+            if (start)
+                Test.Recorder.Start();
+            Histogram = _meter.CreateHistogram<double>("app.duration", unit: unit);
+        }
+
+        public TestRecorder Test { get; }
+
+        public Histogram<double> Histogram { get; }
+
+        public void Dispose()
+        {
+            Test.Dispose();
+            _meter.Dispose();
+        }
+    }
 }

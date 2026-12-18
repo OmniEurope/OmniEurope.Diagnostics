@@ -113,7 +113,7 @@
             <input type="hidden" name="@Model.TokenField" value="@Model.Token" />
             <p>
                 <label for="days">@L["PurgeDaysBefore"]</label>
-                <input id="days" name="days" type="number" min="1" max="@LogsEndpointHandlers.MaxPurgeDays" value="@Model.PurgeDays" size="4" required /> @L["PurgeDaysAfter"]
+                <input id="days" name="days" type="number" min="1" max="@LogPurge.MaxDays" value="@Model.PurgeDays" size="4" required /> @L["PurgeDaysAfter"]
             </p>
             <p>
                 <input id="confirm" name="confirm" type="checkbox" required />

@@ -19,8 +19,9 @@ internal readonly record struct QueuedLine(DateTimeOffset Timestamp, string Json
 /// </summary>
 internal sealed class LogFileWriter : IDisposable
 {
-    /// <summary>The <c>SourceContext</c> of the warning that reports dropped entries.</summary>
-    internal static readonly string SourceContext = typeof(FileLoggerProvider).FullName!;
+    /// <summary>The <c>SourceContext</c> of the warning that reports dropped entries: the full name of the provider, named
+    /// here by text so the writer does not depend on the provider that owns it.</summary>
+    internal const string SourceContext = "OmniEurope.Diagnostics.FileLogging.FileLoggerProvider";
 
     /// <summary>The most lines written in one pass, so the report, the flush and the retention run under sustained load.</summary>
     internal const int MaxBatch = 1024;

@@ -2,6 +2,7 @@
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using OmniEurope.Diagnostics;
+using OmniEurope.Diagnostics.Endpoints;
 using OmniEurope.Diagnostics.Logs;
 
 namespace Microsoft.AspNetCore.Builder;

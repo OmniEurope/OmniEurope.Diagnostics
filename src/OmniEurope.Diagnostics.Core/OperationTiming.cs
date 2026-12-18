@@ -7,14 +7,18 @@ namespace OmniEurope.Diagnostics;
 /// </summary>
 public sealed class OperationTiming : IDisposable
 {
-    private readonly RequestPerformanceRecorder _recorder;
+    private readonly Action<string, long, bool> _record;
     private readonly long _startedAt;
     private int _ended;
     private volatile bool _failed;
 
-    internal OperationTiming(RequestPerformanceRecorder recorder, string name, long startedAt)
+    /// <summary>Starts the scope; <paramref name="record"/> records the operation when the scope is disposed.</summary>
+    /// <param name="record">Records the operation: its name, its start timestamp and whether it succeeded.</param>
+    /// <param name="name">The operation's name.</param>
+    /// <param name="startedAt">The timestamp, on the recorder's clock, at which the operation started.</param>
+    internal OperationTiming(Action<string, long, bool> record, string name, long startedAt)
     {
-        _recorder = recorder;
+        _record = record;
         Name = name;
         _startedAt = startedAt;
     }
@@ -29,6 +33,6 @@ public sealed class OperationTiming : IDisposable
     public void Dispose()
     {
         if (Interlocked.Exchange(ref _ended, 1) != 0) return;
-        _recorder.RecordElapsed(Name, _startedAt, !_failed);
+        _record(Name, _startedAt, !_failed);
     }
 }

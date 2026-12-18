@@ -66,13 +66,8 @@ public sealed class FileLoggingDirectoryDefaultTests : IDisposable
             EnvironmentName = "Development",
             ApplicationName = "Shop",
         });
-        builder.Services.AddSingleton<TimeProvider>(new FixedTime(FileLogs.Noon));
         builder.Logging.AddOmniFileLogging();
-        using (var host = builder.Build())
-        {
-            host.Start();
-            host.Services.GetRequiredService<ILoggerFactory>().CreateLogger("Cat").LogInformation("m");
-        }
+        FileLogs.RunHost(builder, factory => factory.CreateLogger("Cat").LogInformation("m"));
 
         Assert.Single(Directory.EnumerateFiles(Path.Combine(_folder.Path, "logs"), "app-20261108.json"));
     }

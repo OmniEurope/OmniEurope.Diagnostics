@@ -29,6 +29,19 @@ internal static class LogsFormat
         ? string.Format(CultureInfo.CurrentCulture, strings["SizeKilobytes"], Count((bytes + 1023) / 1024))
         : string.Format(CultureInfo.CurrentCulture, strings["SizeMegabytes"], Count((bytes + 1024 * 1024 - 1) / (1024 * 1024)));
 
+    /// <summary>What a file's read problem says: it could not be read, or how many lines were unreadable and which.</summary>
+    public static string IssueText(LogFileIssue issue, IStringLocalizer strings)
+    {
+        if (issue.Failed)
+            return strings["FileFailed"];
+        var text = issue.UnreadableCount == 1
+            ? strings["FileUnreadableOne"].Value
+            : string.Format(CultureInfo.CurrentCulture, strings["FileUnreadable"], Count(issue.UnreadableCount));
+        return issue.Lines.Count == 0
+            ? text + "."
+            : text + " " + string.Format(CultureInfo.CurrentCulture, strings["UnreadableLines"], string.Join(", ", issue.Lines.Select(line => Count(line)))) + ".";
+    }
+
     /// <summary>The first line of a message, cut to <see cref="PreviewLength"/> characters with an ellipsis.</summary>
     public static string Preview(string message)
     {

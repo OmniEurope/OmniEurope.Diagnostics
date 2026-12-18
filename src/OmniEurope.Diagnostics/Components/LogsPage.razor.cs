@@ -33,13 +33,5 @@ public partial class LogsPage
     private string Anchor(int index) =>
         (Model.Query.Excluded ? "excluded-" : "entry-") + (Model.Offset + index + 1).ToString(CultureInfo.InvariantCulture);
 
-    private string IssueText(LogFileIssue issue)
-    {
-        if (issue.Failed)
-            return L["FileFailed"];
-        var text = issue.UnreadableCount == 1 ? L["FileUnreadableOne"].Value : Format("FileUnreadable", LogsFormat.Count(issue.UnreadableCount));
-        return issue.Lines.Count == 0
-            ? text + "."
-            : text + " " + Format("UnreadableLines", string.Join(", ", issue.Lines.Select(line => LogsFormat.Count(line)))) + ".";
-    }
+    private string IssueText(LogFileIssue issue) => LogsFormat.IssueText(issue, L);
 }
